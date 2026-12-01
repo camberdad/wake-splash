@@ -66,7 +66,7 @@ export class CraftFX {
 				const up = hydro ? 9 + u * 0.22 : jet ? 2.2 + u * 0.12 : 1.4 + u * 0.08;
 				const back = hydro ? 0.35 : jet ? 0.42 : 0.25;
 				_v.copy( c.vel ).multiplyScalar( 0.35 ).addScaledVector( fwd, - u * back ).add( _u.set( 0, up * thr, 0 ) );
-				const n = ( hydro ? 260 : jet ? 70 : 40 ) * far * thr * Math.min( 1, u / 15 ) * dt * 60;
+				const n = ( hydro ? 160 : jet ? 34 : 20 ) * far * thr * Math.min( 1, u / 15 ) * dt * 60;
 				this._emit( _p, _v, n, hydro ? 0.07 : 0.035, SPRAY.SPRAY, OPT_R );
 				if ( far > 0.5 && ( hydro || u > 12 ) ) this._emit( _p, _v.multiplyScalar( 0.8 ), n * 0.5, hydro ? 0.1 : 0.05, SPRAY.MIST, OPT_M );
 
@@ -86,7 +86,7 @@ export class CraftFX {
 				const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.05 : 0.5;
 				_p.set( sgn * hb, 0.05, z ).applyQuaternion( c.quat ).add( c.pos );
 				_v.copy( c.vel ).multiplyScalar( 0.55 ).addScaledVector( side, sgn * ( 1.5 + u * 0.12 ) ).add( _u.set( 0, 0.8 + u * 0.05, 0 ) );
-				this._emit( _p, _v, ( 18 + u * 1.2 ) * Math.min( 1.5, L / 3.3 ) * dt * 60, 0.025, SPRAY.SHEET, OPT_S );
+				this._emit( _p, _v, ( 8 + u * 0.5 ) * Math.min( 1.5, L / 3.3 ) * dt * 60, 0.025, SPRAY.SHEET, OPT_S );
 
 			}
 
@@ -100,7 +100,7 @@ export class CraftFX {
 
 				_p.set( 0, 0, zf * L ).applyQuaternion( c.quat ).add( c.pos );
 				_v.copy( c.vel ).multiplyScalar( 0.4 ).add( _u.set( 0, 2.5 + c.landing * 4, 0 ) );
-				this._emit( _p, _v, 120 * c.landing * Math.min( 2, L / 3.3 ), 0.05, SPRAY.SPRAY, OPT_L );
+				this._emit( _p, _v, 70 * c.landing * Math.min( 2, L / 3.3 ), 0.05, SPRAY.SPRAY, OPT_L );
 
 			}
 

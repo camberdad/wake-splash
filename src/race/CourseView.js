@@ -43,7 +43,7 @@ function archGeometry( width ) {
 	const bw = width * 0.62, bh = 1.15;
 	const banner = box( bw, bh, 0.06 ).applyMatrix4( mat4( 0, H + width * 0.18, 0 ) );
 	k.add( 'a', banner, { color: 0xffffff, rough: 0.7, pattern: PAT.checker } );
-	for ( const s of [ 1, - 1 ] ) k.add( 'a', tube( [ [ s * bw / 2, H + width * 0.18 + bh / 2, 0 ], [ s * bw / 2 * 1.1, H + width * 0.3, 0 ] ], 0.03, 5 ), { color: 0x202020, rough: 0.5 } );
+	for ( const s of [ 1, - 1 ] ) for ( const g of tube( [ [ s * bw / 2, H + width * 0.18 + bh / 2, 0 ], [ s * bw / 2 * 1.1, H + width * 0.3, 0 ] ], 0.03, 5 ) ) k.add( 'a', g, { color: 0x202020, rough: 0.5 } );
 	return k.merged( 'a' );
 
 }

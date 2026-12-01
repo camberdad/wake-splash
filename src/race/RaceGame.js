@@ -109,6 +109,7 @@ export class RaceGame {
 		applyLivery( this.mats[ 0 ], { ...livery, number: this.state.number }, asset.livery );
 		// the hull's spray contacts, its wake footprint and the water mask follow the hull
 		app.boatSpray = new BoatSpray( { boat: b, spray: app.spray } );
+		app.boatSpray.scale = 0.35;
 		if ( app.wake && app.wake.setHull ) app.wake.setHull( asset.lines );
 		const sr = app.sceneRenderer, hm = sr && sr.hullMasks && sr.hullMasks.find( ( h ) => h.object === app.boat.group );
 		if ( hm && asset.hullVolume ) {
@@ -226,13 +227,7 @@ export class RaceGame {
 		const id = craft && elig.includes( craft ) ? craft : elig.includes( st.selected ) ? st.selected : elig[ 0 ];
 		if ( ! id ) return { error: 'You need a craft of this class' };
 		if ( st.money < ev.entry && ! quick ) return { error: 'Not enough money for the entry fee' };
-		if ( ! quick ) {
-
-			st.money -= ev.entry;
-			st.select( id );
-
-		}
-
+		if ( ! quick ) st.select( id );
 		this.endRace();
 		if ( this.menu ) this.menu.loading( true, `Heading to ${ TRACKS[ ev.track ].name }…` );
 		await this.setPlayerCraft( id );
@@ -295,6 +290,14 @@ export class RaceGame {
 			racers: [ p, ...this.ai.filter( ( r ) => r.active ) ], results: null, quick,
 			grid, finishAt: null,
 		};
+		// the entry fee, once the race is set up
+		if ( ! quick ) {
+
+			st.money -= ev.entry;
+			st.save();
+
+		}
+
 		this.audio.setAI( this.race.racers.filter( ( r ) => ! r.isPlayer ) );
 		this.mode = 'race';
 		this.paused = false;
@@ -751,7 +754,7 @@ export class RaceGame {
 			const yaw = isP ? b.getYaw() : r.yaw;
 			const L = isP ? ( b.lines ? b.lines.length : 3.3 ) : r.length;
 			const B = isP ? ( b.lines ? b.lines.p.B : 1.2 ) : r.beam;
-			const rad = B * 0.5;
+			const rad = B * 0.62;
 			const fx = Math.sin( yaw ), fz = Math.cos( yaw );
 			const off = Math.max( 0, L / 2 - rad );
 			bodies.push( { r, isP, m: isP ? b.mass : r.m, rad, c: [ [ pos.x + fx * off, pos.z + fz * off ], [ pos.x - fx * off, pos.z - fz * off ] ] } );

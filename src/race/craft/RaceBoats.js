@@ -477,7 +477,7 @@ function buildCat( def, lines ) {
 		row[ N ][ 0 ] = 0;
 		deck.push( row );
 		// tunnel roof (seen from below / the side): from the inner sponson top to the centre
-		const ry = sp.sheerY( t ) - 0.32 + 0.1 * smooth( 0.6, 0.9, t );
+		const ry = sp.sheerY( t ) - 0.42; // (under the deck's dip between the bows)
 		roof.push( [ [ xi, ry - 0.0, z ], [ xi * 0.5, ry + 0.05, z ], [ 0, ry + 0.07, z ] ] );
 
 	}

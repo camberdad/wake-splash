@@ -5,7 +5,7 @@
     "dev": "vite --host 127.0.0.1 --port 5189",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/game-logic.mjs && node test/engine-smoke.mjs"
+    "test": "node test/race-craft.mjs && node test/race-physics.mjs && node tools/race/tracks.mjs dist-tracks.png"
   },
   "devDependencies": {
     "three": "^0.170.0",
@@ -15,7 +15,6 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "trystero": "^0.21.5"
-  }
+  "dependencies": {},
+  "description": "Wake Splash: realistic jet ski and powerboat racing in the browser (WebGPU), built on Water Wars."
 }

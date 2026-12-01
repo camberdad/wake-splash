@@ -45,7 +45,7 @@ function sitDeck( lines, t, spec ) {
 	let spX = mix( spec.spineW, gw * 0.96, hoodK );
 	spX = Math.min( spX, gw * 0.98 ) * ( 1 - plat );
 	const bowDrop = smooth( spec.hoodPeak, 1.0, t );
-	const hoodTop = mix( spec.consoleY, ys + 0.1, Math.pow( bowDrop, 1.15 ) );
+	const hoodTop = mix( spec.consoleY, ys + 0.1, Math.pow( bowDrop, 0.9 ) );
 	let spY = mix( spec.spineY, hoodTop - 0.08 * ( 1 - bowDrop ), hoodK );
 	spY = mix( spY, floorY + 0.005, plat );
 	const crownY = mix( spY + 0.02, hoodTop, hoodK );
@@ -70,7 +70,8 @@ function sitDeck( lines, t, spec ) {
 
 		const th = i / n * Math.PI / 2;
 		const c = Math.cos( th ), s = Math.sin( th );
-		const e = 2 / mix( 3.2, 2.4, hoodK );
+		// (a boxy spine; the hood flat-topped with crisp shoulders, as moulded hoods are)
+		const e = 2 / mix( 3.2, 3.8, hoodK );
 		const x = spX * Math.sign( c ) * Math.pow( Math.abs( c ), e );
 		const y = floorY + ( crownY - floorY ) * Math.pow( Math.abs( s ), e );
 		spine.push( [ x, y ] );
@@ -324,13 +325,13 @@ export function buildPWC( def, lines ) {
 		for ( const g of tube( bar, 0.014, 8 ) ) pole.add( 'p', g, { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
 		for ( const s of [ 1, - 1 ] ) pole.add( 'p', cylinder( 0.022, 0.022, 0.13, 12 ).applyMatrix4( mat4( s * ( w / 2 - 0.07 ), 0.058, - L - 0.018, 0, 0, Math.PI / 2 ) ), { color: BLACK, rough: 0.8, pattern: PAT.rubber } );
 		// the pole is a part: it pivots at the hinge (pitched up by `ang`) and the bars turn with it
-		parts.bars = { kit: pole, pivot: new Vector3( 0, hingeY, hingeZ ), pitch: - ang, maxTurn: 0.3, yawFirst: true };
+		parts.bars = { kit: pole, pivot: new Vector3( 0, hingeY, hingeZ ), pitch: ang, maxTurn: 0.3, yawFirst: true };
 		anchors.grips = [ new Vector3( w / 2 - 0.07, end[ 1 ] + 0.05, end[ 2 ] ), new Vector3( - ( w / 2 - 0.07 ), end[ 1 ] + 0.05, end[ 2 ] ) ];
 
 	}
 
 	// ---- anchors (boat frame)
-	anchors.nozzle = new Vector3( 0, pumpY, lines.zAft - 0.12 );
+	anchors.nozzle = new Vector3( 0, pumpY, lines.zAft - 0.04 );
 	anchors.rooster = new Vector3( 0, pumpY + 0.05, lines.zAft - 0.25 );
 	anchors.helmEye = new Vector3( 0, ( anchors.seat ? anchors.seat.y : yHelm ) + ( spec.standUp ? 1.55 : 0.85 ), ( anchors.seat ? anchors.seat.z : zHelm ) + ( spec.standUp ? 0.2 : 0.12 ) );
 	anchors.bowSpray = [];
@@ -341,7 +342,7 @@ export function buildPWC( def, lines ) {
 
 	}
 
-	parts.nozzle = { kit: nozzle, pivot: new Vector3( 0, pumpY, lines.zAft - 0.12 ), maxTurn: 0.4 };
+	parts.nozzle = { kit: nozzle, pivot: new Vector3( 0, pumpY, lines.zAft - 0.04 ), maxTurn: 0.4 };
 
 	const body = kit.merged( 'body' );
 	return {
@@ -352,8 +353,8 @@ export function buildPWC( def, lines ) {
 			chineY: lines.chineY( 0.5 ),
 			sheerY: lines.sheerY( 0.5 ) + spec.railUp * 0.2,
 			numH: def.standUp ? 0.16 : 0.2,
-			numZ: lines.zAt( 0.72 ),
-			numY: ( lines.chineY( 0.72 ) + lines.sheerY( 0.72 ) ) / 2 + 0.02,
+			numZ: lines.zAt( 0.8 ),
+			numY: ( lines.chineY( 0.8 ) + lines.sheerY( 0.8 ) ) / 2 + 0.03,
 		},
 		rider: def.standUp ? 'stand' : 'sit',
 	};

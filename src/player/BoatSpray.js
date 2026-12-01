@@ -237,7 +237,8 @@ export class BoatSpray {
 		this.burst = Math.max( this.burst * Math.exp( - dt / 0.15 ), slam );
 		const burst = this.burst;
 		const boost = 1 + 2.5 * burst;
-		const budget = Math.min( 1, MAX_PER_FRAME / Math.max( 1e-6, total * EMIT_RATE * dt * boost * 1.3 ) );
+		// (Wake Splash: `scale` thins it for the fast race craft, which also throw their own rooster tails)
+		const budget = Math.min( 1, MAX_PER_FRAME * ( this.scale ?? 1 ) / Math.max( 1e-6, total * EMIT_RATE * dt * boost * 1.3 ) ) * ( this.scale ?? 1 );
 		const fast = MathUtils.smoothstep( speed, 4, 10 );
 		const making = MathUtils.smoothstep( speed, 3, 6 );
 		// per side: the segment that throws most also throws the sheet, ligaments, white water and mist
