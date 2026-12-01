@@ -1,0 +1,344 @@
+import { Vector3, Vector4, Color, DoubleSide } from '../../engine/index.js';
+import { standard, physical } from '../../materials/Materials.js';
+import { ShaderModule } from '../../engine/gpu/Shader.js';
+import { commonModule } from '../../engine/render/wgsl/common.js';
+
+// The race craft's materials.
+//
+// Geometry uses the GeoKit layout: color = linear albedo, aux = ( roughness, metalness, pattern, tint ).
+// tint (aux.w) multiplies the vertex colour by one of the livery colours: 0 none, 1 primary,
+// 2 secondary, 3 accent, 4 trim (seat / bottom colour). So a part modelled white comes out in the
+// team's colours, and one geometry serves every racer.
+//
+// pattern (aux.z):
+//   0  plain                      20 livery topsides (graphics + race number)
+//   21 livery deck / hood          22 hull bottom (antifouling or race bottom paint)
+//   23 non-skid mat                24 stitched vinyl (seats)
+//   25 carbon fibre                26 chrome / polished stainless
+//   27 brushed aluminium           28 rubber / neoprene
+//   29 LCD display (emissive)      30 helmet visor (dark mirror)
+//   31 rider fabric (life vest)    32 engine cowling (livery colour, gloss)
+//
+// Livery (per material: one per racer slot, created up front so their pipelines compile while
+// loading): colours A primary, B secondary, C accent, D trim; style:
+//   0 solid with a pinstripe   1 swoosh   2 racing stripes   3 two-tone split   4 flames   5 tiger
+// flake (metal flake under clear coat, bass boats), race number (0 = none).
+export const PAT = {
+	plain: 0, hull: 20, deck: 21, bottom: 22, nonskid: 23, vinyl: 24, carbon: 25, chrome: 26,
+	alu: 27, rubber: 28, lcd: 29, visor: 30, fabric: 31, cowl: 32, checker: 33, inflatable: 34,
+};
+export const TINT = { none: 0, primary: 1, secondary: 2, accent: 3, trim: 4 };
+
+const craftModule = new ShaderModule( {
+	name: 'craftLivery',
+	deps: [ commonModule ],
+	code: /* wgsl */`
+fn crHash( p: vec3f ) -> f32 { return fract( sin( dot( p, vec3f( 127.1, 311.7, 74.7 ) ) ) * 43758.5453 ); }
+fn crNoise( p: vec3f ) -> f32 {
+	let i = floor( p ); let f = fract( p ); let u = f * f * ( 3.0 - 2.0 * f );
+	let a = mix( mix( crHash( i ), crHash( i + vec3f( 1, 0, 0 ) ), u.x ), mix( crHash( i + vec3f( 0, 1, 0 ) ), crHash( i + vec3f( 1, 1, 0 ) ), u.x ), u.y );
+	let b = mix( mix( crHash( i + vec3f( 0, 0, 1 ) ), crHash( i + vec3f( 1, 0, 1 ) ), u.x ), mix( crHash( i + vec3f( 0, 1, 1 ) ), crHash( i + vec3f( 1, 1, 1 ) ), u.x ), u.y );
+	return mix( a, b, u.z );
+}
+fn crFbm( p: vec3f ) -> f32 { return crNoise( p ) * 0.55 + crNoise( p * 2.13 + 7.1 ) * 0.3 + crNoise( p * 4.7 + 3.3 ) * 0.15; }
+fn crBump( P: vec3f, N: vec3f, height: f32 ) -> vec3f {
+	let dPdx = dpdx( P ); let dPdy = dpdy( P );
+	let r1 = cross( dPdy, N ); let r2 = cross( N, dPdx );
+	let det = dot( dPdx, r1 );
+	let grad = sign( det ) * ( dpdx( height ) * r1 + dpdy( height ) * r2 );
+	return normalize( abs( det ) * N - grad + N * 1e-12 );
+}
+// anti-aliased band: 1 inside d < 0, 0 outside
+fn crFill( d: f32 ) -> f32 { let w = fwidth( d ) + 1e-5; return 1.0 - smoothstep( -w, w, d ); }
+fn crIs( p: f32, v: f32 ) -> f32 { return select( 0.0, 1.0, abs( p - v ) < 0.5 ); }
+
+// signed distance to a 7-segment digit in a 0.6 x 1 cell (p in cell units, origin bottom-left)
+fn crSeg( p: vec2f, a: vec2f, b: vec2f ) -> f32 {
+	let pa = p - a; let ba = b - a;
+	let h = clamp( dot( pa, ba ) / dot( ba, ba ), 0.0, 1.0 );
+	return length( pa - ba * h ) - 0.085;
+}
+fn crDigit( p: vec2f, d: i32 ) -> f32 {
+	// segment masks for 0-9: bits a b c d e f g
+	var m = array<u32, 10>( 0x3Fu, 0x06u, 0x5Bu, 0x4Fu, 0x66u, 0x6Du, 0x7Du, 0x07u, 0x7Fu, 0x6Fu );
+	let bits = m[ u32( clamp( d, 0, 9 ) ) ];
+	let w = 0.5; let h = 0.9; let x0 = 0.05; let y0 = 0.05; let ym = y0 + h * 0.5;
+	var r = 1e3;
+	if ( ( bits & 1u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0, y0 + h ), vec2f( x0 + w, y0 + h ) ) ); }
+	if ( ( bits & 2u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0 + w, y0 + h ), vec2f( x0 + w, ym ) ) ); }
+	if ( ( bits & 4u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0 + w, ym ), vec2f( x0 + w, y0 ) ) ); }
+	if ( ( bits & 8u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0, y0 ), vec2f( x0 + w, y0 ) ) ); }
+	if ( ( bits & 16u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0, ym ), vec2f( x0, y0 ) ) ); }
+	if ( ( bits & 32u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0, y0 + h ), vec2f( x0, ym ) ) ); }
+	if ( ( bits & 64u ) != 0u ) { r = min( r, crSeg( p, vec2f( x0, ym ), vec2f( x0 + w, ym ) ) ); }
+	return r;
+}
+// race number (1-99) in a plate: q in plate units (x across 0..1.6, y 0..1); returns ( plate, ink )
+fn crNumber( q: vec2f, num: f32 ) -> vec2f {
+	let n = i32( num + 0.5 );
+	let tens = n / 10; let ones = n % 10;
+	let plate = max( max( -q.x, q.x - 1.6 ), max( -q.y, q.y - 1.0 ) );
+	var ink = 1e3;
+	if ( tens > 0 ) {
+		ink = min( crDigit( ( q - vec2f( 0.18, 0.05 ) ) / 0.9, tens ), crDigit( ( q - vec2f( 0.86, 0.05 ) ) / 0.9, ones ) ) * 0.9;
+	} else {
+		ink = crDigit( ( q - vec2f( 0.52, 0.05 ) ) / 0.9, ones ) * 0.9;
+	}
+	return vec2f( crFill( plate - 0.08 ), crFill( ink ) );
+}
+`,
+} );
+
+// the livery: graphics on the topsides (h 0 chine .. 1 sheer, u 0 stern .. 1 bow) -> colour + mask
+const LIVERY_WGSL = /* wgsl */`
+	let L = mat.dims.x;
+	let u = clamp( lp.z / L + 0.5, 0.0, 1.0 );
+	let hh = ( lp.y - mat.dims.y ) / max( mat.dims.z - mat.dims.y, 0.01 );
+	let style = mat.style.x;
+	var paint = mat.colA;
+	// a pinstripe under the sheer on every style
+	let pin = crFill( abs( hh - 0.86 ) - 0.018 );
+	if ( style < 0.5 ) {
+		paint = mix( paint, mat.colC, pin );
+	} else if ( style < 1.5 ) {
+		// swoosh: two bands sweeping up toward the bow, tapering to a point
+		let c1 = 0.12 + 0.55 * pow( u, 1.4 );
+		let w1 = 0.2 * ( 1.0 - smoothstep( 0.55, 0.98, u ) ) + 0.01;
+		let b1 = crFill( abs( hh - c1 ) - w1 );
+		let c2 = c1 + w1 + 0.09;
+		let w2 = 0.05 * ( 1.0 - smoothstep( 0.4, 0.92, u ) );
+		let b2 = crFill( abs( hh - c2 ) - w2 ) * step( 0.06, u );
+		paint = mix( mix( paint, mat.colB, b1 ), mat.colC, b2 );
+	} else if ( style < 2.5 ) {
+		// racing stripes along the sheer
+		let s1 = crFill( abs( hh - 0.66 ) - 0.1 );
+		let s2 = crFill( abs( hh - 0.44 ) - 0.035 );
+		paint = mix( mix( paint, mat.colB, s1 ), mat.colC, s2 );
+	} else if ( style < 3.5 ) {
+		// two-tone split: the lower part secondary, an angled break with an accent edge
+		let line = 0.45 + 0.25 * u - 0.15 * smoothstep( 0.7, 1.0, u );
+		let lo = crFill( hh - line );
+		let edge = crFill( abs( hh - line - 0.035 ) - 0.02 );
+		paint = mix( mix( paint, mat.colB, lo ), mat.colC, edge );
+	} else if ( style < 4.5 ) {
+		// flames licking aft from the bow
+		let fl = crFbm( vec3f( u * 9.0, hh * 3.0, 1.7 ) );
+		let tongue = hh - 0.5 + 0.45 * sin( hh * 18.0 + fl * 4.0 ) * 0.25;
+		let reach = 0.35 + 0.35 * fl + 0.18 * sin( hh * 21.0 ) ;
+		let f = crFill( ( 1.0 - u ) - reach - abs( tongue ) * 0.25 );
+		let core = crFill( ( 1.0 - u ) - reach * 0.65 - abs( tongue ) * 0.25 );
+		paint = mix( mix( paint, mat.colB, f ), mat.colC, core );
+	} else {
+		// tiger stripes
+		let st = sin( ( u * 26.0 + hh * 5.0 ) + crFbm( vec3f( u * 6.0, hh * 4.0, 3.0 ) ) * 5.0 );
+		let t = crFill( st - 0.55 ) * smoothstep( 0.0, 0.25, u );
+		paint = mix( paint, mat.colB, t );
+	}
+	// the race number in a white plate on both sides, toward the bow
+	if ( mat.style.z > 0.5 ) {
+		let side = select( 1.0, -1.0, lp.x > 0.0 ); // reads left to right from either side
+		let ph = mat.num.x; // plate height (m)
+		let q = vec2f( ( ( lp.z - mat.num.y ) * side ) / ph + 0.8, ( lp.y - mat.num.z ) / ph + 0.5 );
+		let nb = crNumber( q, mat.style.z );
+		paint = mix( paint, vec3f( 0.9, 0.9, 0.88 ), nb.x );
+		paint = mix( paint, vec3f( 0.012, 0.012, 0.014 ), nb.y * nb.x );
+	}
+`;
+
+export function createCraftMaterial( name = 'craft' ) {
+
+	const m = standard( {
+		vertexColors: true,
+		side: DoubleSide,
+		modules: [ craftModule ],
+		attributes: { aux: 'vec4f' },
+		varyings: { vAux: 'vec4f', vLocal: 'vec3f' },
+		uniforms: {
+			colA: [ 'vec3f', new Color( 0.8, 0.05, 0.05 ) ],
+			colB: [ 'vec3f', new Color( 0.9, 0.9, 0.9 ) ],
+			colC: [ 'vec3f', new Color( 0.02, 0.02, 0.02 ) ],
+			colD: [ 'vec3f', new Color( 0.03, 0.03, 0.035 ) ],
+			// x style, y metal flake 0..1, z race number, w gloss (0..1)
+			style: [ 'vec4f', new Vector4( 1, 0, 7, 1 ) ],
+			// x length, y topsides bottom (chine) height, z topsides top (sheer) height, w hull deck colour mix
+			dims: [ 'vec3f', new Vector3( 3.3, 0, 0.4 ) ],
+			// race number plate: x plate height (m), y centre z, z centre y
+			num: [ 'vec3f', new Vector3( 0.18, 0.9, 0.2 ) ],
+		},
+		vertex: /* wgsl */`
+	o.vAux = v.aux;
+	o.vLocal = v.position;
+`,
+	} );
+	m.name = name;
+	m.setDefine( 'CLEARCOAT', 1 );
+	m.underwaterLighting = 'hull';
+	m.surface = /* wgsl */`
+	let base = in.color.rgb;
+	var rough = in.vs.vAux.x;
+	var metal = in.vs.vAux.y;
+	let pat = in.vs.vAux.z;
+	let tint = in.vs.vAux.w;
+	let lp = in.vs.vLocal;
+	let P = in.P;
+	var col = base;
+	var h = 0.0;
+	var cc = 0.0;
+	var ccR = 0.08;
+	var emis = vec3f( 0.0 );
+	// team colours
+	if ( tint > 0.5 ) {
+		var tc = mat.colA;
+		if ( tint > 1.5 ) { tc = mat.colB; }
+		if ( tint > 2.5 ) { tc = mat.colC; }
+		if ( tint > 3.5 ) { tc = mat.colD; }
+		col = base * tc;
+	}
+	if ( pat > 19.5 && pat < 20.5 ) {
+		${ LIVERY_WGSL }
+		col = paint;
+		cc = mat.style.w; ccR = 0.04;
+		rough = mix( 0.35, 0.12, mat.style.w );
+	} else if ( pat > 20.5 && pat < 21.5 ) {
+		// deck / hood: the primary colour (a part tinted otherwise keeps its tint)
+		if ( tint < 0.5 ) { col = mat.colA * base; }
+		cc = mat.style.w; ccR = 0.05;
+		rough = mix( 0.4, 0.14, mat.style.w );
+	} else if ( pat > 21.5 && pat < 22.5 ) {
+		// hull bottom: trim colour, a little duller, scuffed
+		let sc = crFbm( lp * vec3f( 6.0, 30.0, 2.0 ) );
+		col = mat.colD * base * mix( 0.85, 1.05, sc );
+		rough = 0.35 + sc * 0.2;
+		cc = 0.5 * mat.style.w; ccR = 0.15;
+	} else if ( pat > 22.5 && pat < 23.5 ) {
+		// non-skid mat: a fine diamond tread
+		let q = vec2f( lp.x * 70.0 + lp.z * 70.0, lp.x * 70.0 - lp.z * 70.0 );
+		let d = abs( fract( q ) - 0.5 );
+		let tread = smoothstep( 0.32, 0.18, max( d.x, d.y ) );
+		let aa = 1.0 - smoothstep( 0.4, 1.4, fwidth( q.x ) );
+		col = base * ( 0.85 + tread * 0.25 * aa );
+		h = tread * 0.0006 * aa;
+		rough = 0.85;
+	} else if ( pat > 23.5 && pat < 24.5 ) {
+		// stitched vinyl: grain, a soft sheen, seams with stitching
+		let g = crNoise( lp * 420.0 );
+		let seamD = min( abs( abs( lp.x ) - 0.1 ), abs( fract( lp.z * 4.0 ) - 0.5 ) * 0.25 );
+		let seam = 1.0 - smoothstep( 0.004, 0.009, seamD );
+		let stitch = seam * step( 0.5, fract( ( lp.z + lp.x ) * 160.0 ) );
+		col = base * ( 0.92 + g * 0.12 ) * ( 1.0 - seam * 0.35 ) + vec3f( stitch * 0.12 );
+		h = g * 0.0002 - seam * 0.0015;
+		rough = 0.42 + g * 0.1;
+		cc = 0.25; ccR = 0.3;
+	} else if ( pat > 24.5 && pat < 25.5 ) {
+		// carbon fibre twill under a clear coat
+		let q = ( lp.xz + vec2f( lp.y * 0.7 ) ) * 120.0;
+		let cell = floor( q );
+		let f = fract( q );
+		let dir = ( i32( cell.x + cell.y ) & 1 ) == 0;
+		let weave = select( sin( f.y * 3.14159 ), sin( f.x * 3.14159 ), dir );
+		let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( q.x ) );
+		col = base * ( 0.55 + weave * 0.6 * aa + 0.3 * ( 1.0 - aa ) );
+		rough = 0.35;
+		cc = 1.0; ccR = 0.03;
+	} else if ( pat > 25.5 && pat < 26.5 ) {
+		col = base; metal = 1.0; rough = 0.08 + crNoise( lp * 60.0 ) * 0.05;
+	} else if ( pat > 26.5 && pat < 27.5 ) {
+		let br = crNoise( vec3f( lp.x * 900.0, lp.y * 30.0, lp.z * 30.0 ) );
+		col = base * ( 0.9 + br * 0.15 ); metal = 1.0; rough = 0.3 + br * 0.12;
+	} else if ( pat > 27.5 && pat < 28.5 ) {
+		let sc = crFbm( lp * 90.0 );
+		col = base * mix( 0.85, 1.1, sc ); rough = clamp( 0.75 + ( sc - 0.5 ) * 0.2, 0.55, 1.0 );
+		h = sc * 0.0003;
+	} else if ( pat > 28.5 && pat < 29.5 ) {
+		// a lit multifunction display: bars and a big readout
+		let g = step( 0.5, fract( lp.x * 60.0 ) ) * step( 0.3, fract( lp.z * 40.0 ) );
+		emis = vec3f( 0.25, 0.7, 1.0 ) * ( 0.4 + g * 0.6 ) * 1.2;
+		col = vec3f( 0.01 ); rough = 0.1; cc = 1.0; ccR = 0.02;
+	} else if ( pat > 29.5 && pat < 30.5 ) {
+		// a mirrored visor: dark, metallic and glossy
+		col = vec3f( 0.04, 0.06, 0.09 ) + base * 0.15; metal = 0.85; rough = 0.06; cc = 1.0; ccR = 0.02;
+	} else if ( pat > 30.5 && pat < 31.5 ) {
+		// nylon / neoprene: fine weave, soft
+		let w = sin( lp.x * 1400.0 ) * sin( lp.y * 1400.0 + lp.z * 1400.0 );
+		let aa = 1.0 - smoothstep( 0.002, 0.006, fwidth( lp.x + lp.y ) );
+		col = col * ( 0.95 + w * 0.05 * aa );
+		rough = 0.8;
+	} else if ( pat > 31.5 && pat < 32.5 ) {
+		// engine cowling: the primary colour (or tint) in a deep gloss
+		cc = 1.0; ccR = 0.03; rough = 0.2;
+	} else if ( pat > 32.5 && pat < 33.5 ) {
+		// chequered banner (the start / finish arch): squares in the uv (m)
+		let q = floor( in.uv * 2.2 );
+		let ch = f32( ( i32( q.x ) + i32( q.y ) ) & 1 );
+		col = mix( vec3f( 0.92 ), vec3f( 0.015 ), ch );
+		rough = 0.7;
+	} else if ( pat > 33.5 ) {
+		// inflatable PVC: a soft sheen, seams every 0.5 m round
+		let seam = 1.0 - smoothstep( 0.0, 0.02, abs( fract( in.uv.x * 2.0 ) - 0.5 ) - 0.47 );
+		col = col * ( 1.0 - seam * 0.25 );
+		rough = 0.35; cc = 0.6; ccR = 0.2;
+	}
+	// metal flake on the painted parts
+	if ( mat.style.y > 0.01 && ( ( pat > 19.5 && pat < 22.5 ) || pat > 31.5 ) ) {
+		let fk = crNoise( lp * 520.0 );
+		let spark = pow( fk, 6.0 ) * mat.style.y;
+		metal = mix( metal, 0.9, mat.style.y * 0.6 );
+		rough = mix( rough, 0.25, mat.style.y * 0.5 );
+		col = col * ( 0.85 + spark * 2.5 );
+	}
+	s.albedo = col;
+	s.roughness = rough;
+	s.metalness = metal;
+	s.clearcoat = cc;
+	s.clearcoatRoughness = ccR;
+	s.emissive = emis;
+	if ( h != 0.0 ) { s.normal = crBump( P, s.normal, h ); }
+`;
+	return m;
+
+}
+
+// tinted, slightly hazy windshield / canopy glass
+export function createCraftGlass( tint = 0x6f8288, opacity = 0.32 ) {
+
+	const m = physical( {
+		color: tint, roughness: 0.04, metalness: 0, ior: 1.5,
+		transparent: true, opacity, side: DoubleSide, depthWrite: false,
+		velocityWeight: 0,
+	} );
+	m.name = 'craftGlass';
+	m.surface = /* wgsl */`
+	s.alpha = mat.opacity;
+	s.roughness = 0.03;
+`;
+	m.output = /* wgsl */`
+	r.velocity = vec4f( 0.0 );
+`;
+	m.underwaterLighting = 'lite';
+	return m;
+
+}
+
+// A livery: { a, b, c, d (hex or [r,g,b] sRGB), style, flake, number, gloss }
+export function applyLivery( material, lv, dims ) {
+
+	const set = ( u, v ) => {
+
+		if ( Array.isArray( v ) ) material.uniforms[ u ].value.setRGB( v[ 0 ], v[ 1 ], v[ 2 ] );
+		else material.uniforms[ u ].value.set( v );
+
+	};
+
+	set( 'colA', lv.a ?? 0xc81010 );
+	set( 'colB', lv.b ?? 0xf0f0f0 );
+	set( 'colC', lv.c ?? 0x101010 );
+	set( 'colD', lv.d ?? 0x0c0c10 );
+	material.uniforms.style.value.set( lv.style ?? 1, lv.flake ?? 0, lv.number ?? 0, lv.gloss ?? 1 );
+	if ( dims ) {
+
+		material.uniforms.dims.value.set( dims.length, dims.chineY, dims.sheerY );
+		material.uniforms.num.value.set( dims.numH, dims.numZ, dims.numY );
+
+	}
+
+}

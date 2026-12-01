@@ -1,0 +1,357 @@
+import { VEHICLES, CLASSES, MPH } from './Vehicles.js';
+import { craftStats } from './Upgrades.js';
+import { fmt, ordinal } from './RaceGame.js';
+import './race.css';
+
+// The race HUD (DOM over the canvas):
+//   top left      position, lap, race time, last / best lap; the standings under it
+//   top centre    the next gate: an arrow toward it and the distance; big messages (lights, laps, warnings)
+//   bottom right  the speedometer (needle + digits), the tach, trim and nitrous
+//   bottom left   the course map, turning with you
+// In free ride only the gauges show.
+
+const h = ( tag, cls, html ) => {
+
+	const e = document.createElement( tag );
+	if ( cls ) e.className = cls;
+	if ( html !== undefined ) e.innerHTML = html;
+	return e;
+
+};
+
+const UNITS = {
+	mph: { k: 1 / MPH, label: 'MPH' },
+	kmh: { k: 3.6, label: 'KM/H' },
+	kn: { k: 1 / 0.514444, label: 'KNOTS' },
+};
+
+export class RaceHUD {
+
+	constructor( game ) {
+
+		this.game = game;
+		const root = this.root = h( 'div', 'ws-hud' );
+		document.body.append( root );
+
+		// ---- position / laps / times
+		this.posEl = h( 'div', 'ws-pos ws-glass', `
+			<div class="ws-pos-main"><span class="ws-pos-n">-</span><span class="ws-pos-of">/-</span></div>
+			<div class="ws-pos-rows">
+				<div><span class="ws-k">LAP</span><b class="ws-lap">1/3</b></div>
+				<div><span class="ws-k">TIME</span><b class="ws-time">0:00.00</b></div>
+				<div><span class="ws-k">LAST</span><b class="ws-last">--:--.--</b></div>
+				<div><span class="ws-k">BEST</span><b class="ws-best">--:--.--</b></div>
+				<div class="ws-pen" hidden><span class="ws-k">PEN</span><b class="ws-penv">+0s</b></div>
+			</div>` );
+		this.board = h( 'div', 'ws-board' );
+		// ---- the next gate
+		this.gateEl = h( 'div', 'ws-gate', `<svg viewBox="-20 -20 40 40" class="ws-arrow"><path d="M0,-16 L11,8 L0,3 L-11,8 Z"/></svg><div class="ws-gate-txt"><b class="ws-gate-d">0</b><span class="ws-gate-n">GATE 1/1</span></div>` );
+		// ---- messages
+		this.flashEl = h( 'div', 'ws-flash' );
+		this.warnEl = h( 'div', 'ws-warn' );
+		// ---- gauges
+		this.gauge = h( 'div', 'ws-gauge', this._gaugeSVG() );
+		// ---- map
+		this.mapEl = h( 'canvas', 'ws-map ws-glass' );
+		this.mapEl.width = 220; this.mapEl.height = 220;
+		// ---- hints
+		this.keysEl = h( 'div', 'ws-keys ws-glass', `<span><kbd>W</kbd><kbd>S</kbd> throttle / brake</span><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>Shift</kbd> nitrous</span><span><kbd>Q</kbd><kbd>E</kbd> trim</span><span><kbd>C</kbd> camera</span><span><kbd>B</kbd> look back</span><span><kbd>R</kbd> reset</span><span><kbd>Esc</kbd> pause</span>` );
+		root.append( this.posEl, this.board, this.gateEl, this.flashEl, this.warnEl, this.gauge, this.mapEl, this.keysEl );
+		this.needle = this.gauge.querySelector( '.ws-needle' );
+		this.spdEl = this.gauge.querySelector( '.ws-spd' );
+		this.unitEl = this.gauge.querySelector( '.ws-unit' );
+		this.tach = this.gauge.querySelector( '.ws-tach' );
+		this.trimEl = this.gauge.querySelector( '.ws-trim' );
+		this.nitroEl = this.gauge.querySelector( '.ws-nitro i' );
+		this.nameEl = this.gauge.querySelector( '.ws-craft' );
+		this.ticks = this.gauge.querySelector( '.ws-ticks' );
+		this._mapCache = null;
+		this._warnT = 0;
+		this._keysT = 0;
+		this.setMode( game.mode );
+
+	}
+
+	_gaugeSVG() {
+
+		return `
+		<svg viewBox="0 0 220 220" class="ws-gauge-svg">
+			<defs>
+				<linearGradient id="wsArc" x1="0" x2="1"><stop offset="0" stop-color="#3de0ff"/><stop offset="0.7" stop-color="#7affc9"/><stop offset="1" stop-color="#ff5a2b"/></linearGradient>
+			</defs>
+			<circle cx="110" cy="110" r="100" class="ws-g-bg"/>
+			<path class="ws-g-track" d="${ this._arc( 110, 110, 86, - 225, 45 ) }"/>
+			<path class="ws-tach" d="${ this._arc( 110, 110, 86, - 225, 45 ) }" pathLength="100"/>
+			<g class="ws-ticks"></g>
+			<line class="ws-needle" x1="110" y1="110" x2="110" y2="34"/>
+			<circle cx="110" cy="110" r="7" class="ws-hub"/>
+		</svg>
+		<div class="ws-spd-box"><b class="ws-spd">0</b><span class="ws-unit">MPH</span></div>
+		<div class="ws-craft">CRAFT</div>
+		<div class="ws-under">
+			<div class="ws-trim" title="Trim (Q / E)"><span></span><span></span><span></span><span></span><span></span></div>
+			<div class="ws-nitro" title="Nitrous (Shift)"><i></i><em>N₂O</em></div>
+		</div>`;
+
+	}
+
+	_arc( cx, cy, r, a0, a1 ) {
+
+		const p = ( a ) => [ cx + r * Math.cos( a * Math.PI / 180 ), cy + r * Math.sin( a * Math.PI / 180 ) ];
+		const [ x0, y0 ] = p( a0 ), [ x1, y1 ] = p( a1 );
+		return `M${ x0.toFixed( 1 ) },${ y0.toFixed( 1 ) } A${ r },${ r } 0 ${ a1 - a0 > 180 ? 1 : 0 } 1 ${ x1.toFixed( 1 ) },${ y1.toFixed( 1 ) }`;
+
+	}
+
+	// the dial's scale for the craft in use (its top speed with upgrades, rounded up)
+	_scale( id ) {
+
+		const units = UNITS[ this.game.state.settings.units ] || UNITS.mph;
+		const g = this.game.state.craft( id );
+		const top = craftStats( id, g ? g.upgrades : undefined ).topMph * MPH * units.k * 1.15;
+		const step = top > 150 ? 20 : top > 70 ? 10 : 5;
+		const max = Math.ceil( top / ( step * 2 ) ) * step * 2;
+		if ( this._scaleKey === id + units.label + max ) return;
+		this._scaleKey = id + units.label + max;
+		this.max = max;
+		this.unitEl.textContent = units.label;
+		let svg = '';
+		for ( let v = 0; v <= max; v += step ) {
+
+			const a = ( - 225 + 270 * v / max ) * Math.PI / 180;
+			const major = ( v / step ) % 2 === 0;
+			const r0 = major ? 72 : 76, r1 = 82;
+			svg += `<line x1="${ ( 110 + Math.cos( a ) * r0 ).toFixed( 1 ) }" y1="${ ( 110 + Math.sin( a ) * r0 ).toFixed( 1 ) }" x2="${ ( 110 + Math.cos( a ) * r1 ).toFixed( 1 ) }" y2="${ ( 110 + Math.sin( a ) * r1 ).toFixed( 1 ) }" class="${ major ? 'maj' : 'min' }"/>`;
+			if ( major ) svg += `<text x="${ ( 110 + Math.cos( a ) * 60 ).toFixed( 1 ) }" y="${ ( 110 + Math.sin( a ) * 60 + 4 ).toFixed( 1 ) }">${ v }</text>`;
+
+		}
+
+		this.ticks.innerHTML = svg;
+		const def = VEHICLES[ id ];
+		this.nameEl.innerHTML = `<i style="background:${ CLASSES[ def.class ].color }"></i>${ def.name }`;
+
+	}
+
+	setMode( mode ) {
+
+		this.mode = mode;
+		this.root.dataset.mode = mode;
+		if ( mode === 'free' ) this._keysT = 7;
+
+	}
+
+	startRace( race ) {
+
+		this.race = race;
+		this._mapCache = null;
+		this.setMode( 'race' );
+		this._keysT = 9;
+		this.board.innerHTML = '';
+		this._rows = new Map();
+
+	}
+
+	endRace() {
+
+		this.race = null;
+		this.flashEl.innerHTML = '';
+		this.warnEl.className = 'ws-warn';
+
+	}
+
+	flash( text, ms = 1200, kind = 'lap', sub = '' ) {
+
+		const el = h( 'div', `ws-flash-item ws-${ kind }`, `<b>${ text }</b>${ sub ? `<span>${ sub }</span>` : '' }` );
+		this.flashEl.innerHTML = '';
+		this.flashEl.append( el );
+		clearTimeout( this._flashT );
+		this._flashT = setTimeout( () => el.classList.add( 'out' ), ms );
+
+	}
+
+	warn( text, sub ) {
+
+		this._warnT = 0.4;
+		this.warnEl.innerHTML = `<b>${ text }</b><span>${ sub || '' }</span>`;
+
+	}
+
+	update( dt ) {
+
+		const g = this.game, b = g.app.boatCtl;
+		const show = g.mode !== 'menu' && ! ( g.menu && g.menu.visible && g.menu.screen !== 'pause' );
+		this.root.classList.toggle( 'hidden', ! show );
+		this.root.classList.toggle( 'paused', g.paused );
+		if ( ! show ) return;
+		// ---- gauges
+		const id = g._craftId;
+		if ( id ) this._scale( id );
+		const units = UNITS[ g.state.settings.units ] || UNITS.mph;
+		const spd = Math.max( 0, b.forwardSpeed ) * units.k;
+		const a = - 225 + 270 * Math.min( 1.04, spd / ( this.max || 100 ) );
+		this.needle.setAttribute( 'transform', `rotate(${ ( a + 90 ).toFixed( 1 ) } 110 110)` );
+		this.spdEl.textContent = Math.round( spd );
+		this.tach.style.strokeDasharray = `${ Math.min( 100, b.rpm * 92 ).toFixed( 1 ) } 100`;
+		this.tach.classList.toggle( 'red', b.rpm > 0.97 );
+		const tl = Math.round( g.trimLevel ) + 2;
+		this.trimEl.querySelectorAll( 'span' ).forEach( ( s, i ) => s.classList.toggle( 'on', i === tl ) );
+		const st = id ? craftStats( id, ( g.state.craft( id ) || {} ).upgrades ) : null;
+		const bottle = st ? st.bottle : 0;
+		this.nitroEl.parentElement.classList.toggle( 'none', ! bottle );
+		this.nitroEl.style.width = bottle ? `${ ( 100 * g.nitro / bottle ).toFixed( 1 ) }%` : '0%';
+		this.nitroEl.parentElement.classList.toggle( 'firing', b.boost > 0 );
+		// ---- hints fade
+		this._keysT -= dt;
+		this.keysEl.classList.toggle( 'out', this._keysT <= 0 );
+		// ---- warnings
+		this._warnT -= dt;
+		this.warnEl.className = 'ws-warn' + ( this._warnT > 0 ? ' on' : '' );
+		const race = g.race;
+		if ( ! race ) return;
+		const p = g.player, path = race.path;
+		// position, laps, times
+		const n = race.order ? race.order.length : race.racers.length;
+		this.posEl.querySelector( '.ws-pos-n' ).textContent = p.place || '-';
+		this.posEl.querySelector( '.ws-pos-of' ).textContent = `/${ n }`;
+		this.posEl.querySelector( '.ws-lap' ).textContent = path.loop ? `${ Math.min( race.laps, p.gateLap + 1 ) }/${ race.laps }` : 'SPRINT';
+		this.posEl.querySelector( '.ws-time' ).textContent = fmt( p.finished ? p.finishTime : race.time );
+		const L = p.lapTimes;
+		this.posEl.querySelector( '.ws-last' ).textContent = L.length ? fmt( L[ L.length - 1 ] ) : '--:--.--';
+		this.posEl.querySelector( '.ws-best' ).textContent = L.length ? fmt( Math.min( ...L ) ) : '--:--.--';
+		const pen = this.posEl.querySelector( '.ws-pen' );
+		pen.hidden = ! p.penalty;
+		pen.querySelector( '.ws-penv' ).textContent = `+${ p.penalty }s`;
+		// standings (gaps from the leader by progress / pace)
+		if ( race.order ) this._standings( race );
+		// the next gate: the arrow points at it relative to the camera's heading
+		const G = path.gates;
+		const gate = G[ p.nextGate % G.length ];
+		const cam = g.app.camera;
+		const dx = gate.x - b.position.x, dz = gate.z - b.position.z;
+		cam.getWorldDirection( this._dir || ( this._dir = cam.position.clone() ) );
+		const camYaw = Math.atan2( this._dir.x, this._dir.z );
+		const rel = Math.atan2( dx, dz ) - camYaw;
+		const deg = - rel * 180 / Math.PI;
+		this.gateEl.querySelector( '.ws-arrow' ).style.transform = `rotate(${ deg.toFixed( 1 ) }deg)`;
+		const units2 = g.state.settings.units === 'mph' ? [ 3.28084, 'ft' ] : [ 1, 'm' ];
+		this.gateEl.querySelector( '.ws-gate-d' ).textContent = `${ Math.round( Math.hypot( dx, dz ) * units2[ 0 ] ) }${ units2[ 1 ] }`;
+		const gi = p.nextGate % G.length;
+		this.gateEl.querySelector( '.ws-gate-n' ).textContent = gi === 0 ? ( p.gateLap >= race.laps - 1 ? 'FINISH' : 'LAP LINE' ) : `GATE ${ gi }/${ G.length - 1 }`;
+		this.gateEl.classList.toggle( 'hidden', p.finished || race.phase === 'intro' );
+		this._map( race );
+
+	}
+
+	_standings( race ) {
+
+		const order = race.order;
+		const lead = order[ 0 ];
+		const rows = this._rows;
+		order.forEach( ( r, i ) => {
+
+			let el = rows.get( r );
+			if ( ! el ) {
+
+				el = h( 'div', 'ws-row' + ( r.isPlayer ? ' me' : '' ), `<span class="ws-rp"></span><span class="ws-rn"></span><span class="ws-rname"></span><span class="ws-rgap"></span>` );
+				rows.set( r, el );
+				this.board.append( el );
+
+			}
+
+			el.style.transform = `translateY(${ i * 26 }px)`;
+			el.querySelector( '.ws-rp' ).textContent = i + 1;
+			el.querySelector( '.ws-rn' ).textContent = r.number;
+			el.querySelector( '.ws-rname' ).textContent = r.isPlayer ? ( r.name || 'You' ) : r.name;
+			let gap = '';
+			if ( i > 0 ) {
+
+				if ( r.finished && lead.finished ) gap = `+${ ( r.finishTime + ( r.penalty || 0 ) - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 1 ) }`;
+				else {
+
+					const v = Math.max( 8, r.isPlayer ? this.game.app.boatCtl.speed : r.u || 10 );
+					gap = `+${ Math.max( 0, ( lead.progress - r.progress ) / v ).toFixed( 1 ) }`;
+
+				}
+
+			} else gap = r.finished ? 'FIN' : 'LEAD';
+			el.querySelector( '.ws-rgap' ).textContent = gap;
+
+		} );
+		this.board.style.height = `${ order.length * 26 }px`;
+
+	}
+
+	// the course map, heading up, centred on you; the field as dots
+	_map( race ) {
+
+		const c = this.mapEl, ctx = c.getContext( '2d' );
+		const W = c.width, H = c.height;
+		const path = race.path, b = this.game.app.boatCtl;
+		const scale = Math.min( 0.32, 180 / Math.max( 300, Math.sqrt( path.length * 260 ) ) ) * ( path.length > 3000 ? 1 : 1.3 );
+		const yaw = b.getYaw();
+		ctx.clearRect( 0, 0, W, H );
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc( W / 2, H / 2, W / 2 - 4, 0, Math.PI * 2 );
+		ctx.clip();
+		// heading up: your bow points up the map, starboard to the right
+		//   canvas x = d . starboard, canvas y = - d . forward  (forward ( sin, cos ), starboard ( -cos, sin ))
+		const cy = Math.cos( yaw ), sy = Math.sin( yaw );
+		const A = - cy * scale, B = - sy * scale, C = sy * scale, D = - cy * scale;
+		const ox = W / 2, oy = H / 2 + 30, px = b.position.x, pz = b.position.z;
+		ctx.setTransform( A, B, C, D, ox - ( A * px + C * pz ), oy - ( B * px + D * pz ) );
+		// the course
+		ctx.lineJoin = 'round';
+		ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+		ctx.lineWidth = path.track.width / scale * 0.08 + 10 / scale;
+		ctx.beginPath();
+		for ( let i = 0; i < path.n; i += 3 ) i === 0 ? ctx.moveTo( path.x[ i ], path.z[ i ] ) : ctx.lineTo( path.x[ i ], path.z[ i ] );
+		if ( path.loop ) ctx.closePath();
+		ctx.stroke();
+		ctx.strokeStyle = 'rgba(120,230,255,0.85)';
+		ctx.lineWidth = 2.2 / scale;
+		ctx.stroke();
+		// gates: the next one highlighted
+		const p = this.game.player;
+		const ng = p.nextGate % path.gates.length;
+		for ( const g of path.gates ) {
+
+			const next = g.index === ng;
+			ctx.fillStyle = next ? '#3dffb0' : g.index === 0 ? '#ffffff' : 'rgba(255,200,60,0.8)';
+			ctx.beginPath();
+			ctx.arc( g.x, g.z, ( next ? 5 : 2.6 ) / scale, 0, Math.PI * 2 );
+			ctx.fill();
+
+		}
+
+		// the field
+		for ( const r of race.racers ) {
+
+			if ( ! r.active || r.isPlayer ) continue;
+			ctx.fillStyle = '#ff5a5a';
+			ctx.beginPath();
+			ctx.arc( r.pos.x, r.pos.z, 4.2 / scale, 0, Math.PI * 2 );
+			ctx.fill();
+
+		}
+
+		ctx.restore();
+		ctx.setTransform( 1, 0, 0, 1, 0, 0 );
+		// you: an arrow in the middle, pointing up
+		ctx.fillStyle = '#ffd23f';
+		ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+		ctx.lineWidth = 1.5;
+		ctx.beginPath();
+		ctx.moveTo( W / 2, H / 2 + 30 - 9 );
+		ctx.lineTo( W / 2 + 6, H / 2 + 30 + 6 );
+		ctx.lineTo( W / 2, H / 2 + 30 + 2 );
+		ctx.lineTo( W / 2 - 6, H / 2 + 30 + 6 );
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+
+	}
+
+}
+
+void ordinal;

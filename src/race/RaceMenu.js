@@ -1,0 +1,751 @@
+import { VEHICLES, VEHICLE_ORDER, CLASSES, LIVERY_STYLES, PAINT_SWATCHES } from './Vehicles.js';
+import { TRACKS } from './Tracks.js';
+import { EVENTS } from './Events.js';
+import { UPGRADES, UPGRADE_ORDER, craftStats, statBars } from './Upgrades.js';
+import { fmt, ordinal } from './RaceGame.js';
+import { VERSION } from '../version.js';
+
+// The menus over the live 3D scene (your craft turning in the showroom behind them):
+//   main      career, garage, dealership, free ride, settings; your money, reputation and craft
+//   events    the career events by class: track, laps, conditions, entry, prizes, your best
+//   garage    your craft: choose one, fit performance parts, paint it, sell it
+//   dealer    every craft for sale: stats, preview it in the water, take a test ride, buy it
+//   settings  difficulty, units, camera, sound, graphics; reset the career
+//   pause     resume, restart, quit (in a race / free ride)
+//   results   the finishing order, times, your prize
+
+const h = ( tag, cls, html ) => {
+
+	const e = document.createElement( tag );
+	if ( cls ) e.className = cls;
+	if ( html !== undefined ) e.innerHTML = html;
+	return e;
+
+};
+const money = ( v ) => '$' + Math.round( v ).toLocaleString( 'en-US' );
+const hex = ( v ) => '#' + ( v >>> 0 ).toString( 16 ).padStart( 6, '0' );
+const esc = ( s ) => String( s ).replace( /[&<>"']/g, ( c ) => ( { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[ c ] ) );
+
+const SEA_ICON = { Calm: '◡', Breezy: '〰', Choppy: '≈', Rough: '≋' };
+const hourText = ( t ) => {
+
+	const hh = Math.floor( t ), mm = Math.round( ( t - hh ) * 60 );
+	const ap = hh >= 12 ? 'pm' : 'am';
+	return `${ ( ( hh + 11 ) % 12 ) + 1 }:${ String( mm ).padStart( 2, '0' ) } ${ ap }`;
+
+};
+
+export class RaceMenu {
+
+	constructor( game ) {
+
+		this.game = game;
+		this.state = game.state;
+		const root = this.root = h( 'div', 'ws-menu' );
+		root.innerHTML = `
+			<div class="ws-scrim"></div>
+			<div class="ws-top">
+				<div class="ws-logo"><span class="ws-logo-w">WAKE</span><span class="ws-logo-s">SPLASH</span><i class="ws-logo-drop"></i></div>
+				<div class="ws-wallet"><span class="ws-money"></span><span class="ws-rep"></span></div>
+			</div>
+			<div class="ws-screen"></div>
+			<div class="ws-loading" hidden><div class="ws-spinner"></div><span></span></div>
+			<div class="ws-ver">Wake Splash v${ VERSION } · built on Water Wars</div>`;
+		document.body.append( root );
+		this.screenEl = root.querySelector( '.ws-screen' );
+		this.visible = false;
+		this.screen = null;
+		this.eventClass = null;
+		this.garageId = this.state.selected;
+		this.dealerClass = 'pwc-rec';
+		this.dealerId = null;
+		this.garageTab = 'perf';
+		// keep keys typed in the menus from driving the craft
+		root.addEventListener( 'keydown', ( e ) => e.stopPropagation() );
+		root.addEventListener( 'pointerdown', ( e ) => e.stopPropagation() );
+		this.state.onChange( () => this.refreshWallet() );
+		this.show( 'main' );
+
+	}
+
+	refreshWallet() {
+
+		this.root.querySelector( '.ws-money' ).textContent = money( this.state.money );
+		this.root.querySelector( '.ws-rep' ).textContent = `${ this.state.rep } REP`;
+
+	}
+
+	hide() {
+
+		this.visible = false;
+		this.root.classList.add( 'hidden' );
+		this.screen = null;
+
+	}
+
+	loading( on, text = '' ) {
+
+		const l = this.root.querySelector( '.ws-loading' );
+		l.hidden = ! on;
+		l.querySelector( 'span' ).textContent = text;
+		if ( on ) this.root.classList.remove( 'hidden' );
+
+	}
+
+	update() {
+
+		// (the overlay covers the canvas while it's open, so clicks never reach it to capture the mouse)
+
+	}
+
+	show( screen, data ) {
+
+		this.visible = true;
+		this.screen = screen;
+		this.root.classList.remove( 'hidden' );
+		this.root.dataset.screen = screen;
+		this.refreshWallet();
+		const el = this.screenEl;
+		el.innerHTML = '';
+		const fn = this[ 'screen_' + screen ];
+		if ( fn ) fn.call( this, el, data );
+		if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();
+
+	}
+
+	btn( label, cls, on, attrs = '' ) {
+
+		const b = h( 'button', 'ws-btn ' + ( cls || '' ), label );
+		b.type = 'button';
+		if ( attrs ) for ( const [ k, v ] of Object.entries( attrs ) ) b.setAttribute( k, v );
+		b.addEventListener( 'click', ( e ) => {
+
+			e.stopPropagation();
+			if ( this.game.app.audio ) this.game.app.audio.resume();
+			on && on( e );
+
+		} );
+		return b;
+
+	}
+
+	// ---------------------------------------------------------------- main
+
+	screen_main( el ) {
+
+		const st = this.state, g = this.game;
+		if ( g._preview ) g.setPlayerCraft( st.selected, { place: true } );
+		const id = st.selected, def = VEHICLES[ id ];
+		const left = h( 'div', 'ws-main-left' );
+		const nav = h( 'div', 'ws-nav' );
+		nav.append(
+			this.btn( '<b>Career</b><span>Race events for prize money</span>', 'big primary', () => this.show( 'events' ) ),
+			this.btn( '<b>Garage</b><span>Upgrade and paint your craft</span>', 'big', () => {
+
+				this.garageId = st.selected;
+				this.show( 'garage' );
+
+			} ),
+			this.btn( '<b>Dealership</b><span>Jet skis and race boats</span>', 'big', () => this.show( 'dealer' ) ),
+			this.btn( '<b>Free Ride</b><span>Take your craft out on the water</span>', 'big', () => g.freeRide() ),
+			this.btn( '<b>Settings</b><span>Difficulty, units, sound, graphics</span>', 'big', () => this.show( 'settings' ) ),
+		);
+		left.append( nav );
+		// the racer
+		const prof = h( 'div', 'ws-profile ws-glass' );
+		prof.innerHTML = `
+			<label>Racer name<input class="ws-in-name" maxlength="16" placeholder="Your name" value="${ esc( st.name ) }"/></label>
+			<label>Number<input class="ws-in-num" type="number" min="1" max="99" value="${ st.number }"/></label>
+			<div class="ws-prof-stats"><span><b>${ st.stats.races }</b> races</span><span><b>${ st.stats.wins }</b> wins</span><span><b>${ st.stats.podiums }</b> podiums</span><span><b>${ money( st.stats.earned ) }</b> earned</span></div>`;
+		prof.querySelector( '.ws-in-name' ).addEventListener( 'change', ( e ) => {
+
+			st.name = e.target.value.trim().slice( 0, 16 );
+			st.save();
+
+		} );
+		prof.querySelector( '.ws-in-num' ).addEventListener( 'change', ( e ) => {
+
+			st.number = Math.max( 1, Math.min( 99, Number( e.target.value ) | 0 ) || 7 );
+			e.target.value = st.number;
+			st.save();
+
+		} );
+		left.append( prof );
+		el.append( left );
+		el.append( this.craftCard( id, { title: 'Your craft' } ) );
+		void def;
+
+	}
+
+	craftCard( id, { title = '', actions = null } = {} ) {
+
+		const def = VEHICLES[ id ], cls = CLASSES[ def.class ];
+		const g = this.state.craft( id );
+		const bars = statBars( id, g ? g.upgrades : undefined );
+		const st = craftStats( id, g ? g.upgrades : undefined );
+		const card = h( 'div', 'ws-card ws-glass' );
+		card.innerHTML = `
+			${ title ? `<div class="ws-card-kicker">${ title }</div>` : '' }
+			<div class="ws-card-head"><span class="ws-class" style="--c:${ cls.color }">${ cls.short }</span><span class="ws-maker">${ def.maker }</span></div>
+			<div class="ws-card-name">${ def.name }</div>
+			<p class="ws-card-blurb">${ def.blurb }</p>
+			<div class="ws-specs">
+				<span><b>${ Math.round( def.hp * ( UPGRADES.engine.levels[ g ? g.upgrades.engine : 0 ].power ) ) }</b>hp</span>
+				<span><b>${ Math.round( st.topMph ) }</b>mph</span>
+				<span><b>${ Math.round( st.mass ) }</b>kg</span>
+				<span><b>${ def.propulsion === 'jet' ? 'Jet' : def.propulsion === 'surface' ? 'Surface' : def.propulsion === 'sterndrive' ? 'Sterndrive' : def.propulsion === 'outboard' ? 'Outboard' : 'Shaft' }</b>drive</span>
+			</div>
+			<div class="ws-bars">
+				${ this.bar( 'Top speed', bars.speed ) }${ this.bar( 'Acceleration', bars.accel ) }${ this.bar( 'Handling', bars.handling ) }${ this.bar( 'Nitrous', bars.boost ) }
+			</div>`;
+		if ( actions ) {
+
+			const row = h( 'div', 'ws-card-actions' );
+			for ( const a of actions ) row.append( a );
+			card.append( row );
+
+		}
+
+		return card;
+
+	}
+
+	bar( label, v, extra = null ) {
+
+		return `<div class="ws-bar"><span>${ label }</span><div><i style="width:${ ( Math.max( 0.02, v ) * 100 ).toFixed( 0 ) }%"></i>${ extra !== null ? `<i class="ws-bar-up" style="left:${ ( v * 100 ).toFixed( 0 ) }%;width:${ ( Math.max( 0, extra - v ) * 100 ).toFixed( 0 ) }%"></i>` : '' }</div></div>`;
+
+	}
+
+	back( to = 'main' ) {
+
+		return this.btn( '‹ Back', 'ghost ws-back', () => this.show( to ) );
+
+	}
+
+	// ---------------------------------------------------------------- events
+
+	screen_events( el ) {
+
+		const st = this.state, g = this.game;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Career' ) );
+		el.append( head );
+		const owned = new Set( Object.keys( st.garage ).map( ( id ) => VEHICLES[ id ].class ) );
+		if ( ! this.eventClass ) this.eventClass = VEHICLES[ st.selected ].class;
+		const tabs = h( 'div', 'ws-tabs' );
+		for ( const [ k, c ] of Object.entries( CLASSES ) ) {
+
+			const t = this.btn( `<i style="background:${ c.color }"></i>${ c.name }${ owned.has( k ) ? '' : ' <em>🔒</em>' }`, 'tab' + ( k === this.eventClass ? ' on' : '' ), () => {
+
+				this.eventClass = k;
+				this.show( 'events' );
+
+			} );
+			tabs.append( t );
+
+		}
+
+		el.append( tabs );
+		const cls = CLASSES[ this.eventClass ];
+		const elig = Object.keys( st.garage ).filter( ( id ) => VEHICLES[ id ].class === this.eventClass );
+		const note = h( 'div', 'ws-note' );
+		note.innerHTML = elig.length
+			? `${ cls.blurb } Racing with: <b>${ VEHICLES[ elig.includes( st.selected ) ? st.selected : elig[ 0 ] ].name }</b>${ elig.length > 1 ? ' (change it in the garage)' : '' }`
+			: `${ cls.blurb } <b>You need a ${ cls.name } craft to enter</b>: see the dealership.`;
+		el.append( note );
+		const list = h( 'div', 'ws-events' );
+		for ( const ev of EVENTS.filter( ( e ) => e.class === this.eventClass ) ) {
+
+			const t = TRACKS[ ev.track ];
+			const res = st.events[ ev.id ];
+			const locked = st.rep < ( ev.rep || 0 );
+			const card = h( 'div', 'ws-event ws-glass' + ( locked ? ' locked' : '' ) );
+			const medal = res ? ( res.best === 1 ? '🥇' : res.best === 2 ? '🥈' : res.best === 3 ? '🥉' : ordinal( res.best ) ) : '';
+			card.innerHTML = `
+				<div class="ws-ev-top"><b>${ ev.name }</b><span class="ws-medal">${ medal }</span></div>
+				<div class="ws-ev-track">${ t.name } · ${ t.loop ? `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }` : 'sprint' } · ${ ( t.loop ? ev.laps : 1 ) * Math.round( this.trackLength( ev.track ) / 10 ) / 100 } km</div>
+				<p>${ t.blurb }</p>
+				<div class="ws-ev-meta">
+					<span>${ SEA_ICON[ t.sea ] || '' } ${ t.sea }</span><span>☀ ${ hourText( t.time ) }</span><span>👥 ${ ev.field } racers</span>
+				</div>
+				<div class="ws-ev-money"><span>Entry <b>${ money( ev.entry ) }</b></span><span>1st <b>${ money( ev.prizes[ 0 ] ) }</b></span><span>Podium <b>${ money( ev.prizes[ 2 ] || 0 ) }</b></span></div>
+				${ res && res.bestTime ? `<div class="ws-ev-best">Best: ${ ordinal( res.best ) } · ${ fmt( res.bestTime ) } · ${ res.wins } win${ res.wins === 1 ? '' : 's' }</div>` : '' }`;
+			const act = h( 'div', 'ws-ev-act' );
+			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 ${ ev.rep } reputation` ) );
+			else if ( ! elig.length ) act.append( this.btn( `Buy a ${ cls.name }`, 'small', () => {
+
+				this.dealerClass = this.eventClass;
+				this.show( 'dealer' );
+
+			} ) );
+			else {
+
+				act.append( this.btn( 'Race', 'primary', async () => {
+
+					if ( st.money < ev.entry ) return this.toast( 'Not enough money for the entry fee' );
+					const r = await g.startEvent( ev );
+					if ( r && r.error ) {
+
+						this.loading( false );
+						this.toast( r.error );
+
+					}
+
+				} ) );
+
+			}
+
+			card.append( act );
+			list.append( card );
+
+		}
+
+		el.append( list );
+
+	}
+
+	trackLength( id ) {
+
+		const c = this._lens || ( this._lens = {} );
+		if ( ! c[ id ] ) {
+
+			// a cheap estimate from the control points (the exact course is built when the race starts)
+			const t = TRACKS[ id ];
+			let P = t.points;
+			if ( t.oval ) {
+
+				c[ id ] = t.oval.half * 2 + Math.PI * 2 * t.oval.r;
+				return c[ id ];
+
+			}
+
+			let L = 0;
+			for ( let i = 0; i < P.length - ( t.loop ? 0 : 1 ); i ++ ) {
+
+				const a = P[ i ], b = P[ ( i + 1 ) % P.length ];
+				L += Math.hypot( b[ 0 ] - a[ 0 ], b[ 1 ] - a[ 1 ] );
+
+			}
+
+			c[ id ] = L * 1.05;
+
+		}
+
+		return c[ id ];
+
+	}
+
+	toast( text ) {
+
+		this.game.toast( text, 2600 );
+
+	}
+
+	// ---------------------------------------------------------------- garage
+
+	screen_garage( el ) {
+
+		const st = this.state, g = this.game;
+		if ( ! st.owns( this.garageId ) ) this.garageId = st.selected;
+		const id = this.garageId;
+		if ( g._craftId !== id || g._preview ) g.setPlayerCraft( id, { place: true } );
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Garage' ) );
+		el.append( head );
+		// owned craft
+		const strip = h( 'div', 'ws-strip' );
+		for ( const vid of VEHICLE_ORDER.filter( ( v ) => st.owns( v ) ) ) {
+
+			const d = VEHICLES[ vid ];
+			strip.append( this.btn( `<i style="background:${ CLASSES[ d.class ].color }"></i>${ d.name }${ vid === st.selected ? ' <em>ACTIVE</em>' : '' }`, 'chip' + ( vid === id ? ' on' : '' ), () => {
+
+				this.garageId = vid;
+				this.show( 'garage' );
+
+			} ) );
+
+		}
+
+		el.append( strip );
+		const body = h( 'div', 'ws-garage' );
+		const actions = [];
+		if ( id !== st.selected ) actions.push( this.btn( 'Make active', 'primary', () => {
+
+			st.select( id );
+			this.show( 'garage' );
+
+		} ) );
+		if ( Object.keys( st.garage ).length > 1 ) actions.push( this.btn( `Sell ${ money( st.sellValue( id ) ) }`, 'ghost danger', () => {
+
+			if ( ! confirm( `Sell your ${ VEHICLES[ id ].name } for ${ money( st.sellValue( id ) ) }? Its parts and paint go with it.` ) ) return;
+			st.sellVehicle( id );
+			this.garageId = st.selected;
+			g.setPlayerCraft( st.selected, { place: true } );
+			this.show( 'garage' );
+
+		} ) );
+		body.append( this.craftCard( id, { actions } ) );
+		const panel = h( 'div', 'ws-gpanel ws-glass' );
+		const tabs = h( 'div', 'ws-tabs small' );
+		for ( const [ k, label ] of [ [ 'perf', 'Performance' ], [ 'paint', 'Paint shop' ] ] ) tabs.append( this.btn( label, 'tab' + ( this.garageTab === k ? ' on' : '' ), () => {
+
+			this.garageTab = k;
+			this.show( 'garage' );
+
+		} ) );
+		panel.append( tabs );
+		if ( this.garageTab === 'perf' ) this.perfPanel( panel, id );
+		else this.paintPanel( panel, id );
+		body.append( panel );
+		el.append( body );
+
+	}
+
+	perfPanel( panel, id ) {
+
+		const st = this.state;
+		const gar = st.craft( id );
+		for ( const key of UPGRADE_ORDER ) {
+
+			const U = UPGRADES[ key ];
+			const lv = gar.upgrades[ key ] | 0;
+			const next = st.nextUpgrade( id, key );
+			const row = h( 'div', 'ws-up' );
+			const pips = U.levels.slice( 1 ).map( ( _, i ) => `<i class="${ i < lv ? 'on' : '' }"></i>` ).join( '' );
+			row.innerHTML = `<div class="ws-up-name"><b>${ U.name }</b><span>${ U.levels[ lv ].label }</span></div><div class="ws-pips">${ pips }</div>`;
+			if ( next ) {
+
+				// what it does to the stat bars
+				const after = { ...gar.upgrades, [ key ]: next.lv };
+				const a = statBars( id, gar.upgrades ), b = statBars( id, after );
+				const gain = key === 'engine' || key === 'propulsion' ? `+${ ( b.topMph - a.topMph ).toFixed( 1 ) } mph` : key === 'hull' ? 'grip + weight' : key === 'steering' ? 'turn rate' : `${ craftStats( id, after ).bottle }s boost`;
+				const buy = this.btn( `<b>${ next.label }</b><span>${ money( next.cost ) } · ${ gain }</span>`, 'buy' + ( st.money < next.cost ? ' poor' : '' ), () => {
+
+					if ( st.money < next.cost ) return this.toast( 'Not enough money' );
+					st.buyUpgrade( id, key );
+					this.game.toast( `${ U.name }: ${ next.label } fitted`, 2200 );
+					this.show( 'garage' );
+
+				} );
+				row.append( buy );
+
+			} else row.append( h( 'div', 'ws-maxed', 'MAXED' ) );
+			panel.append( row );
+
+		}
+
+	}
+
+	paintPanel( panel, id ) {
+
+		const st = this.state;
+		const lv = st.craft( id ).livery;
+		const def = VEHICLES[ id ];
+		if ( def.model ) {
+
+			panel.append( h( 'p', 'ws-note', 'This is a Water Wars boat with its own factory paint. The paint shop is for the Wake Splash race craft.' ) );
+			return;
+
+		}
+
+		const set = ( k, v ) => {
+
+			st.setLivery( id, { [ k ]: v } );
+			this.show( 'garage' );
+
+		};
+
+		const row = ( label, key ) => {
+
+			const r = h( 'div', 'ws-paint-row' );
+			r.append( h( 'span', 'ws-paint-label', label ) );
+			const sw = h( 'div', 'ws-swatches' );
+			for ( const c of PAINT_SWATCHES ) {
+
+				const b = h( 'button', 'ws-swatch' + ( ( lv[ key ] >>> 0 ) === c ? ' on' : '' ) );
+				b.type = 'button';
+				b.style.background = hex( c );
+				b.title = hex( c );
+				b.addEventListener( 'click', ( e ) => {
+
+					e.stopPropagation();
+					set( key, c );
+
+				} );
+				sw.append( b );
+
+			}
+
+			r.append( sw );
+			return r;
+
+		};
+
+		panel.append( row( 'Primary', 'a' ), row( 'Graphics', 'b' ), row( 'Accent', 'c' ), row( 'Trim / bottom', 'd' ) );
+		const styles = h( 'div', 'ws-paint-row' );
+		styles.append( h( 'span', 'ws-paint-label', 'Graphics' ) );
+		const sg = h( 'div', 'ws-styles' );
+		LIVERY_STYLES.forEach( ( name, i ) => sg.append( this.btn( name, 'chip' + ( ( lv.style | 0 ) === i ? ' on' : '' ), () => set( 'style', i ) ) ) );
+		styles.append( sg );
+		panel.append( styles );
+		const fin = h( 'div', 'ws-paint-row' );
+		fin.append( h( 'span', 'ws-paint-label', 'Finish' ) );
+		const fg = h( 'div', 'ws-styles' );
+		fg.append(
+			this.btn( 'Gloss', 'chip' + ( ! lv.flake && lv.gloss !== 0.4 ? ' on' : '' ), () => st.setLivery( id, { flake: 0, gloss: 1 } ) || this.show( 'garage' ) ),
+			this.btn( 'Metal flake', 'chip' + ( lv.flake > 0 ? ' on' : '' ), () => st.setLivery( id, { flake: 0.9, gloss: 1 } ) || this.show( 'garage' ) ),
+			this.btn( 'Satin', 'chip' + ( lv.gloss === 0.4 ? ' on' : '' ), () => st.setLivery( id, { flake: 0, gloss: 0.4 } ) || this.show( 'garage' ) ),
+		);
+		fin.append( fg );
+		panel.append( fin );
+		panel.append( this.btn( 'Factory colours', 'ghost small', () => {
+
+			st.setLivery( id, { ...( VEHICLES[ id ].livery || {} ), flake: VEHICLES[ id ].livery.flake || 0 } );
+			this.show( 'garage' );
+
+		} ) );
+
+	}
+
+	// ---------------------------------------------------------------- dealer
+
+	screen_dealer( el ) {
+
+		const st = this.state, g = this.game;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Dealership' ) );
+		el.append( head );
+		const tabs = h( 'div', 'ws-tabs' );
+		for ( const [ k, c ] of Object.entries( CLASSES ) ) tabs.append( this.btn( `<i style="background:${ c.color }"></i>${ c.name }`, 'tab' + ( k === this.dealerClass ? ' on' : '' ), () => {
+
+			this.dealerClass = k;
+			this.dealerId = null;
+			this.show( 'dealer' );
+
+		} ) );
+		el.append( tabs );
+		const ids = VEHICLE_ORDER.filter( ( v ) => VEHICLES[ v ].class === this.dealerClass );
+		if ( ! ids.includes( this.dealerId ) ) this.dealerId = ids[ 0 ];
+		const id = this.dealerId;
+		// show it in the water
+		if ( g._craftId !== id ) g.setPlayerCraft( id, { place: true, preview: ! st.owns( id ) } );
+		const body = h( 'div', 'ws-garage' );
+		const strip = h( 'div', 'ws-strip col' );
+		for ( const vid of ids ) {
+
+			const d = VEHICLES[ vid ];
+			strip.append( this.btn( `<b>${ d.name }</b><span>${ st.owns( vid ) ? 'OWNED' : money( d.price ) }</span>`, 'chip wide' + ( vid === id ? ' on' : '' ), () => {
+
+				this.dealerId = vid;
+				this.show( 'dealer' );
+
+			} ) );
+
+		}
+
+		body.append( strip );
+		const def = VEHICLES[ id ];
+		const actions = [];
+		if ( st.owns( id ) ) actions.push( h( 'span', 'ws-owned', 'In your garage' ) );
+		else actions.push( this.btn( `Buy · ${ money( def.price ) }`, 'primary' + ( st.money < def.price ? ' poor' : '' ), () => {
+
+			if ( st.money < def.price ) return this.toast( `You need ${ money( def.price - st.money ) } more` );
+			if ( ! confirm( `Buy the ${ def.name } for ${ money( def.price ) }?` ) ) return;
+			st.buyVehicle( id );
+			g.toast( `The ${ def.name } is yours`, 2600 );
+			this.garageId = id;
+			this.show( 'garage' );
+
+		} ) );
+		actions.push( this.btn( 'Test ride', 'ghost', () => g.freeRide( id ) ) );
+		body.append( this.craftCard( id, { actions } ) );
+		el.append( body );
+
+	}
+
+	// ---------------------------------------------------------------- settings
+
+	screen_settings( el ) {
+
+		const st = this.state, g = this.game, app = g.app;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Settings' ) );
+		el.append( head );
+		const box = h( 'div', 'ws-settings ws-glass' );
+		const opt = ( label, key, options ) => {
+
+			const r = h( 'div', 'ws-set-row' );
+			r.append( h( 'span', '', label ) );
+			const o = h( 'div', 'ws-styles' );
+			for ( const [ v, t ] of options ) o.append( this.btn( t, 'chip' + ( st.settings[ key ] === v ? ' on' : '' ), () => {
+
+				st.settings[ key ] = v;
+				st.save();
+				if ( key === 'camera' ) g.cam.mode = v;
+				this.show( 'settings' );
+
+			} ) );
+			r.append( o );
+			box.append( r );
+
+		};
+
+		opt( 'Difficulty', 'difficulty', [ [ 'easy', 'Easy' ], [ 'normal', 'Normal' ], [ 'hard', 'Hard' ] ] );
+		opt( 'Speed units', 'units', [ [ 'mph', 'mph' ], [ 'kmh', 'km/h' ], [ 'kn', 'knots' ] ] );
+		opt( 'Camera', 'camera', [ [ 'chase', 'Chase' ], [ 'far', 'Far chase' ], [ 'hood', 'Bow' ], [ 'rider', 'Rider' ] ] );
+		// graphics: the render scale (the temporal upscaler fills in)
+		const gr = h( 'div', 'ws-set-row' );
+		gr.append( h( 'span', '', 'Render resolution' ) );
+		const go = h( 'div', 'ws-styles' );
+		for ( const [ v, t ] of [ [ 0.5, 'Fast' ], [ 0.7, 'Balanced' ], [ 0.85, 'Sharp' ], [ 1, 'Full' ] ] ) go.append( this.btn( t, 'chip' + ( Math.abs( app.settings.renderScale - v ) < 0.03 ? ' on' : '' ), () => {
+
+			app.setRenderScale( v );
+			this.show( 'settings' );
+
+		} ) );
+		gr.append( go );
+		box.append( gr );
+		// sound
+		const sr = h( 'div', 'ws-set-row' );
+		sr.append( h( 'span', '', 'Sound' ) );
+		const so = h( 'div', 'ws-styles' );
+		const muted = app.audio && app.audio.muted;
+		so.append( this.btn( muted ? 'Off' : 'On', 'chip on', () => {
+
+			if ( app.audio ) app.audio.setMuted( ! app.audio.muted );
+			this.show( 'settings' );
+
+		} ) );
+		so.append( this.btn( 'Engines quieter', 'chip', () => {
+
+			g.audio.volume = Math.max( 0.2, g.audio.volume - 0.2 );
+			this.toast( `Engine volume ${ Math.round( g.audio.volume * 100 ) }%` );
+
+		} ), this.btn( 'Engines louder', 'chip', () => {
+
+			g.audio.volume = Math.min( 1.6, g.audio.volume + 0.2 );
+			this.toast( `Engine volume ${ Math.round( g.audio.volume * 100 ) }%` );
+
+		} ) );
+		sr.append( so );
+		box.append( sr );
+		const adv = h( 'div', 'ws-set-row' );
+		adv.append( h( 'span', '', 'Advanced' ) );
+		const ao = h( 'div', 'ws-styles' );
+		ao.append( this.btn( 'World & graphics panel (H)', 'chip', () => {
+
+			document.body.classList.add( 'ws-adv' );
+			app.ui && app.ui.ui && app.ui.ui.togglePanel( true );
+
+		} ) );
+		ao.append( this.btn( document.body.classList.contains( 'ws-fps' ) ? 'Hide frame rate' : 'Show frame rate', 'chip', () => {
+
+			document.body.classList.toggle( 'ws-fps' );
+			this.show( 'settings' );
+
+		} ) );
+		ao.append( this.btn( 'Photo mode (P)', 'chip', () => {
+
+			this.hide();
+			app.ui && app.ui.ui && app.ui.ui.setPhotoMode( true );
+			const off = () => {
+
+				if ( app.ui.ui._photo ) return setTimeout( off, 300 );
+				this.show( 'settings' );
+
+			};
+			setTimeout( off, 500 );
+
+		} ) );
+		adv.append( ao );
+		box.append( adv );
+		const rs = h( 'div', 'ws-set-row' );
+		rs.append( h( 'span', '', 'Career' ) );
+		rs.append( this.btn( 'Reset career', 'ghost danger small', () => {
+
+			if ( ! confirm( 'Start the career again from scratch? Your money, garage and results are wiped.' ) ) return;
+			st.reset();
+			st.save();
+			g.setPlayerCraft( st.selected, { place: true } );
+			this.show( 'main' );
+
+		} ) );
+		box.append( rs );
+		box.append( h( 'div', 'ws-help', `
+			<b>Controls</b>
+			<span><kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake &amp; reverse · <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer</span>
+			<span><kbd>Shift</kbd> nitrous · <kbd>Q</kbd>/<kbd>E</kbd> trim down / up · <kbd>C</kbd> camera · <kbd>B</kbd> look back · <kbd>R</kbd> back on the course · <kbd>Esc</kbd> pause</span>
+			<span>Gamepad: RT throttle · LT brake · stick steer · A nitrous · LB/RB trim · Y camera · X reset · Start pause</span>
+			<span>Trim the bow <b>down</b> for the launch and the corners, <b>up</b> on the straights for top speed. Jet skis only steer with throttle on.</span>` ) );
+		el.append( box );
+
+	}
+
+	// ---------------------------------------------------------------- pause
+
+	screen_pause( el ) {
+
+		const g = this.game;
+		const box = h( 'div', 'ws-pause ws-glass' );
+		box.append( h( 'h2', '', 'Paused' ) );
+		box.append( this.btn( 'Resume', 'primary big', () => g.togglePause( false ) ) );
+		if ( g.race ) box.append( this.btn( 'Restart race', 'big', () => {
+
+			g.paused = false;
+			g.restartRace();
+
+		} ) );
+		if ( g.mode === 'free' ) box.append( this.btn( 'Back on the water (R)', 'big', () => {
+
+			g.togglePause( false );
+			g.respawn();
+
+		} ) );
+		box.append( this.btn( g.race ? 'Retire to the menu' : 'Back to the menu', 'big ghost', () => g.toMenu() ) );
+		box.append( h( 'div', 'ws-help', '<span><kbd>W</kbd><kbd>S</kbd> throttle · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>Shift</kbd> nitrous · <kbd>Q</kbd><kbd>E</kbd> trim · <kbd>C</kbd> camera · <kbd>R</kbd> reset</span>' ) );
+		el.append( box );
+
+	}
+
+	// ---------------------------------------------------------------- results
+
+	screen_results( el, R ) {
+
+		const g = this.game;
+		const race = g.race;
+		const box = h( 'div', 'ws-results ws-glass' );
+		const ev = race ? race.ev : null;
+		box.append( h( 'div', 'ws-res-kicker', ev ? `${ ev.name } · ${ TRACKS[ ev.track ].name }` : 'Results' ) );
+		box.append( h( 'h2', 'ws-res-title', R.place === 1 ? 'You win!' : `${ ordinal( R.place ) } place` ) );
+		const lead = R.order[ 0 ];
+		const table = h( 'div', 'ws-res-table' );
+		R.order.forEach( ( r, i ) => {
+
+			const t = r.finishTime + ( r.penalty || 0 );
+			const gap = i === 0 ? fmt( t ) : `+${ ( t - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 2 ) }`;
+			const veh = r.isPlayer ? VEHICLES[ g._craftId ] : r.def;
+			table.append( h( 'div', 'ws-res-row' + ( r.isPlayer ? ' me' : '' ), `<span class="p">${ i + 1 }</span><span class="n">${ r.number }</span><span class="nm">${ esc( r.isPlayer ? ( r.name || 'You' ) : r.name ) }</span><span class="v">${ veh ? veh.name : '' }</span><span class="t">${ gap }${ r.estimated ? '*' : '' }</span>` ) );
+
+		} );
+		box.append( table );
+		const sum = h( 'div', 'ws-res-sum' );
+		sum.innerHTML = `
+			<span>Prize <b>${ money( R.prize ) }</b></span>
+			<span>Entry <b>-${ money( R.entry ) }</b></span>
+			<span>Best lap <b>${ fmt( R.bestLap ) }</b>${ R.lapRecord ? ' <em>RECORD!</em>' : R.prevRecord ? ` <small>record ${ fmt( R.prevRecord ) }</small>` : '' }</span>
+			${ R.missed ? `<span>Missed gates <b>${ R.missed } (+${ R.penalty }s)</b></span>` : '' }`;
+		box.append( sum );
+		const act = h( 'div', 'ws-res-act' );
+		act.append( this.btn( 'Continue', 'primary', () => g.toMenu() ) );
+		act.append( this.btn( `Race again · ${ money( ev ? ev.entry : 0 ) }`, 'ghost', async () => {
+
+			if ( this.state.money < ev.entry ) return this.toast( 'Not enough money for the entry fee' );
+			await g.startEvent( ev );
+
+		} ) );
+		box.append( act );
+		el.append( box );
+
+	}
+
+}

@@ -1939,7 +1939,7 @@ export class UI {
 		this.sparkEl = stats.querySelector( '.tw-spark' );
 
 		const brand = h( 'div', 'tw-brand' );
-		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">WATER WARS</span>`;
+		brand.innerHTML = `${ brandMark() }<span class="tw-brand-name">WAKE SPLASH</span>`;
 		this.modeEl = h( 'div', 'tw-mode is-empty', { role: 'status' } );
 		this.modeIco = h( 'span', 'tw-mode-ico' );
 		this.modeText = h( 'span', 'tw-mode-text' );
@@ -2244,7 +2244,7 @@ export class UI {
 		el.innerHTML = `
 			<div class="tw-start-inner">
 				${ brandMark( 'tw-start-mark' ) }
-				<div class="tw-start-title">WATER WARS</div>
+				<div class="tw-start-title">WAKE SPLASH</div>
 				<button type="button" class="tw-start-cta"><span class="tw-start-pulse" aria-hidden="true"></span>${ icon( 'mouse' ) }<span>Click to set sail</span></button>
 				<div class="tw-start-mp" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-top:12px">
 					<input class="tw-start-name" maxlength="18" placeholder="Your captain name" aria-label="Your captain name (required)" required style="width:150px;height:36px;box-sizing:border-box;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.3);background:rgba(8,18,26,0.55);color:#eef6fb;font:500 14px Inter,system-ui,sans-serif;outline:none" />
@@ -2261,7 +2261,7 @@ export class UI {
 					<span><kbd>F1</kbd>All controls</span>
 				</div>
 			</div>
-			<div class="tw-start-version" style="position:absolute;right:16px;bottom:12px;font:500 11px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:0.06em;color:rgba(255,255,255,0.5);pointer-events:none">Water Wars v${ VERSION }</div>`;
+			<div class="tw-start-version" style="position:absolute;right:16px;bottom:12px;font:500 11px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:0.06em;color:rgba(255,255,255,0.5);pointer-events:none">Wake Splash v${ VERSION }</div>`;
 		this.root.append( el );
 
 	}

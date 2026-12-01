@@ -1,0 +1,360 @@
+// Engine sounds for the race craft, synthesised in Web Audio on Water Wars' SoundScape (its context,
+// the boat bus, the master limiter), plus the race's own cues (start lights, gates, laps, the finish).
+//
+// An engine voice: the firing frequency of the engine ( rpm / 60 x cylinders / 2 for a four-stroke) and
+// its harmonics from a sawtooth and a half-frequency square (the lumpy firing order), soft-clipped and
+// low-passed (the exhaust opens up with load), with a band of noise (intake and exhaust rasp). A jet
+// pump adds the hiss of the water and the whine of the impeller; a turbine is a scream of high tones
+// and roar. AI voices are placed in 3D (HRTF panners) with distance falloff and a Doppler shift.
+//
+// The player's voice is unpanned (you are on it); Water Wars' recorded water rush and hull slaps stay.
+
+const KINDS = {
+	pwc: { idle: 1700, red: 7800, cyl: 3, lp0: 500, lp1: 4200, sub: 0.35, noise: 0.28, whine: 0.06, vol: 0.5 },
+	outboard: { idle: 900, red: 6000, cyl: 6, lp0: 380, lp1: 3000, sub: 0.45, noise: 0.18, whine: 0.0, vol: 0.55 },
+	v8: { idle: 800, red: 5800, cyl: 8, lp0: 260, lp1: 2400, sub: 0.7, noise: 0.2, whine: 0.0, vol: 0.6 },
+	diesel: { idle: 650, red: 2400, cyl: 6, lp0: 200, lp1: 1300, sub: 0.6, noise: 0.3, whine: 0.0, vol: 0.6 },
+	turbine: { idle: 0, red: 0, cyl: 0, lp0: 900, lp1: 6000, sub: 0, noise: 0.6, whine: 0.25, vol: 0.55 },
+};
+
+function curve( k = 2.2 ) {
+
+	const n = 1024, c = new Float32Array( n );
+	for ( let i = 0; i < n; i ++ ) {
+
+		const x = i / ( n - 1 ) * 2 - 1;
+		c[ i ] = Math.tanh( k * x ) / Math.tanh( k );
+
+	}
+
+	return c;
+
+}
+
+let _noise = null;
+function noiseBuffer( ctx ) {
+
+	if ( _noise && _noise.sampleRate === ctx.sampleRate ) return _noise;
+	const b = ctx.createBuffer( 1, ctx.sampleRate * 2, ctx.sampleRate );
+	const d = b.getChannelData( 0 );
+	let last = 0;
+	for ( let i = 0; i < d.length; i ++ ) {
+
+		// pinkish
+		last = last * 0.92 + ( Math.random() * 2 - 1 ) * 0.08;
+		d[ i ] = last * 3.2;
+
+	}
+
+	_noise = b;
+	return b;
+
+}
+
+class EngineVoice {
+
+	constructor( ctx, out, kind, { positional = false, pitch = 1, cyl = null } = {} ) {
+
+		this.ctx = ctx;
+		this.k = { ...( KINDS[ kind ] || KINDS.pwc ) };
+		if ( cyl ) this.k.cyl = cyl;
+		this.kind = kind;
+		this.pitch = pitch;
+		const k = this.k;
+		this.gain = ctx.createGain();
+		this.gain.gain.value = 0;
+		if ( positional ) {
+
+			this.panner = ctx.createPanner();
+			Object.assign( this.panner, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 10, maxDistance: 2000, rolloffFactor: 1.1 } );
+			this.gain.connect( this.panner );
+			this.panner.connect( out );
+
+		} else this.gain.connect( out );
+
+		this.lp = ctx.createBiquadFilter();
+		this.lp.type = 'lowpass';
+		this.lp.frequency.value = k.lp0;
+		this.lp.Q.value = 0.9;
+		this.shaper = ctx.createWaveShaper();
+		this.shaper.curve = curve( kind === 'diesel' ? 3 : 2.2 );
+		this.shaper.connect( this.lp );
+		this.lp.connect( this.gain );
+		const osc = ( type, g ) => {
+
+			const o = ctx.createOscillator();
+			o.type = type;
+			const og = ctx.createGain();
+			og.gain.value = g;
+			o.connect( og );
+			og.connect( this.shaper );
+			o.start();
+			return o;
+
+		};
+
+		if ( kind !== 'turbine' ) {
+
+			this.o1 = osc( 'sawtooth', 0.5 );
+			this.o2 = osc( 'square', k.sub * 0.5 );
+			this.o3 = osc( 'sawtooth', 0.18 ); // a slightly detuned second bank: the beat of a real engine
+
+		} else {
+
+			this.o1 = osc( 'sine', 0.35 );
+			this.o2 = osc( 'triangle', 0.2 );
+			this.o3 = osc( 'sine', 0.12 );
+
+		}
+
+		// rasp: noise through a band-pass that tracks the rpm
+		this.noise = ctx.createBufferSource();
+		this.noise.buffer = noiseBuffer( ctx );
+		this.noise.loop = true;
+		this.bp = ctx.createBiquadFilter();
+		this.bp.type = 'bandpass';
+		this.bp.Q.value = 1.2;
+		this.ng = ctx.createGain();
+		this.ng.gain.value = k.noise;
+		this.noise.connect( this.bp );
+		this.bp.connect( this.ng );
+		this.ng.connect( this.gain );
+		this.noise.start( 0, Math.random() * 1.5 );
+		// jet / turbine whine
+		if ( k.whine > 0 ) {
+
+			this.wh = ctx.createOscillator();
+			this.wh.type = 'sine';
+			this.whg = ctx.createGain();
+			this.whg.gain.value = 0;
+			this.wh.connect( this.whg );
+			this.whg.connect( this.gain );
+			this.wh.start();
+
+		}
+
+		this.dead = false;
+
+	}
+
+	// rpm 0..1 (idle .. redline), load 0..1 (throttle), vol 0..1, doppler factor
+	set( rpm, load, vol, doppler = 1 ) {
+
+		if ( this.dead ) return;
+		const ctx = this.ctx, k = this.k, now = ctx.currentTime, tc = 0.05;
+		const pr = this.pitch * doppler;
+		let f;
+		if ( this.kind === 'turbine' ) {
+
+			f = ( 900 + 2600 * rpm ) * pr;
+			this.o1.frequency.setTargetAtTime( f, now, tc );
+			this.o2.frequency.setTargetAtTime( f * 1.51, now, tc );
+			this.o3.frequency.setTargetAtTime( f * 0.5, now, tc );
+			this.bp.frequency.setTargetAtTime( 400 + 1600 * rpm, now, tc );
+
+		} else {
+
+			const r = k.idle + ( k.red - k.idle ) * rpm;
+			f = r / 60 * k.cyl / 2 * pr;
+			this.o1.frequency.setTargetAtTime( f, now, tc );
+			this.o2.frequency.setTargetAtTime( f * 0.5, now, tc );
+			this.o3.frequency.setTargetAtTime( f * 1.006, now, tc );
+			this.bp.frequency.setTargetAtTime( Math.min( 9000, f * 6 ), now, tc );
+
+		}
+
+		this.lp.frequency.setTargetAtTime( k.lp0 + ( k.lp1 - k.lp0 ) * Math.pow( Math.max( rpm * 0.6 + load * 0.4, 0 ), 1.3 ), now, tc );
+		if ( this.whg ) {
+
+			this.wh.frequency.setTargetAtTime( ( this.kind === 'turbine' ? 5200 : 2400 ) * ( 0.4 + 0.6 * rpm ) * pr, now, tc );
+			this.whg.gain.setTargetAtTime( k.whine * ( 0.3 + 0.7 * rpm ), now, tc );
+
+		}
+
+		this.gain.gain.setTargetAtTime( vol * k.vol * ( 0.35 + 0.65 * Math.max( load, rpm * 0.7 ) ), now, 0.08 );
+
+	}
+
+	place( x, y, z ) {
+
+		if ( ! this.panner ) return;
+		const p = this.panner, now = this.ctx.currentTime;
+		if ( p.positionX ) {
+
+			p.positionX.setTargetAtTime( x, now, 0.03 );
+			p.positionY.setTargetAtTime( y, now, 0.03 );
+			p.positionZ.setTargetAtTime( z, now, 0.03 );
+
+		} else p.setPosition( x, y, z );
+
+	}
+
+	stop() {
+
+		if ( this.dead ) return;
+		this.dead = true;
+		const now = this.ctx.currentTime;
+		this.gain.gain.setTargetAtTime( 0, now, 0.1 );
+		setTimeout( () => {
+
+			for ( const o of [ this.o1, this.o2, this.o3, this.noise, this.wh ] ) try {
+
+				if ( o ) o.stop();
+
+			} catch ( e ) { /* already */ }
+
+			this.gain.disconnect();
+
+		}, 600 );
+
+	}
+
+}
+
+export class RaceAudio {
+
+	constructor( soundscape ) {
+
+		this.sc = soundscape;
+		this.player = null;
+		this.ai = new Map();
+		this.volume = 1;
+
+	}
+
+	get ctx() {
+
+		const s = this.sc;
+		return s && s.ctx && s.enabled && ! s.muted ? s.ctx : null;
+
+	}
+
+	get out() {
+
+		return this.sc && ( this.sc.busBoat || this.sc.master );
+
+	}
+
+	setPlayer( sound ) {
+
+		const ctx = this.ctx;
+		if ( this.player ) this.player.stop();
+		this.player = null;
+		this._playerSound = sound;
+		if ( ctx && sound ) this.player = new EngineVoice( ctx, this.out, sound.kind, { pitch: sound.pitch || 1, cyl: sound.cyl } );
+
+	}
+
+	setAI( racers ) {
+
+		for ( const v of this.ai.values() ) v.stop();
+		this.ai.clear();
+		this._aiList = racers;
+
+	}
+
+	// per frame: the player's engine, the AI's (positional), the listener
+	update( dt, { player, racers, camera, active } ) {
+
+		const ctx = this.ctx;
+		if ( ! ctx ) return;
+		if ( ! this.player && this._playerSound ) this.setPlayer( this._playerSound );
+		if ( this.player ) {
+
+			if ( player && active ) this.player.set( Math.min( 1, player.rpm ), Math.abs( player.throttle ), this.volume );
+			else this.player.set( 0, 0, 0 );
+
+		}
+
+		// AI voices: create lazily, nearest first (the field is never more than seven)
+		if ( racers ) for ( const r of racers ) {
+
+			if ( ! r.active || r.isPlayer ) continue;
+			let v = this.ai.get( r );
+			if ( ! v ) {
+
+				v = new EngineVoice( ctx, this.out, ( r.def.sound || {} ).kind || 'pwc', { positional: true, pitch: ( ( r.def.sound || {} ).pitch || 1 ) * ( 0.96 + 0.08 * ( r.index % 3 ) / 2 ), cyl: ( r.def.sound || {} ).cyl } );
+				this.ai.set( r, v );
+
+			}
+
+			// Doppler: the closing speed along the line of sight
+			const dx = r.pos.x - camera.position.x, dy = r.y - camera.position.y, dz = r.pos.z - camera.position.z;
+			const d = Math.hypot( dx, dy, dz ) || 1;
+			const vr = ( r.vel.x * dx + r.vel.z * dz ) / d - ( ( player && player.velocity ) ? ( player.velocity.x * dx + player.velocity.z * dz ) / d : 0 );
+			const dop = Math.max( 0.8, Math.min( 1.25, 343 / ( 343 + vr ) ) );
+			v.place( r.pos.x, r.y + 0.6, r.pos.z );
+			v.set( Math.min( 1, r.rpm ), Math.max( 0, r.throttle ), active ? this.volume * 0.9 : 0, dop );
+
+		}
+
+		// the listener rides the camera (SoundScape positions it too; keep in step during the race)
+		const L = ctx.listener;
+		const p = camera.position;
+		if ( L.positionX ) {
+
+			L.positionX.value = p.x; L.positionY.value = p.y; L.positionZ.value = p.z;
+
+		}
+
+	}
+
+	stopAll() {
+
+		for ( const v of this.ai.values() ) v.stop();
+		this.ai.clear();
+
+	}
+
+	// ---- cues (short synthesised tones through the master)
+	beep( freq = 660, dur = 0.18, vol = 0.25, type = 'square' ) {
+
+		const ctx = this.ctx;
+		if ( ! ctx ) return;
+		const o = ctx.createOscillator(), g = ctx.createGain();
+		o.type = type;
+		o.frequency.value = freq;
+		const now = ctx.currentTime;
+		g.gain.setValueAtTime( 0, now );
+		g.gain.linearRampToValueAtTime( vol, now + 0.01 );
+		g.gain.setTargetAtTime( 0, now + dur * 0.7, dur * 0.25 );
+		o.connect( g );
+		g.connect( this.sc.fxNear || this.sc.master );
+		o.start( now );
+		o.stop( now + dur + 0.3 );
+
+	}
+
+	countdown( n ) {
+
+		this.beep( n > 0 ? 520 : 1040, n > 0 ? 0.22 : 0.6, 0.22 );
+
+	}
+
+	gate() {
+
+		this.beep( 1320, 0.07, 0.08, 'sine' );
+		setTimeout( () => this.beep( 1760, 0.09, 0.07, 'sine' ), 60 );
+
+	}
+
+	miss() {
+
+		this.beep( 220, 0.25, 0.14, 'sawtooth' );
+
+	}
+
+	lap() {
+
+		[ 880, 1100, 1320 ].forEach( ( f, i ) => setTimeout( () => this.beep( f, 0.12, 0.12, 'triangle' ), i * 90 ) );
+
+	}
+
+	finish( win ) {
+
+		const seq = win ? [ 784, 988, 1175, 1568 ] : [ 660, 784, 880 ];
+		seq.forEach( ( f, i ) => setTimeout( () => this.beep( f, 0.22, 0.14, 'triangle' ), i * 140 ) );
+
+	}
+
+}

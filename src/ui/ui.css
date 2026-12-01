@@ -156,7 +156,8 @@ body {
 .loader-title {
 	margin: 0 -0.3em 0 -0.04em; /* optical: the trailing tracking and the T's side bearing */
 	/* always fits its column: 9 letters at 0.3em tracking are ~9.2em wide, trailing tracking included */
-	font-size: min(136px, 10.4cqi);
+	/* (Wake Splash: 11 letters at 0.3em tracking: ~11.6em wide) */
+	font-size: min(124px, 8.4cqi);
 	white-space: nowrap;
 	font-weight: 600;
 	letter-spacing: 0.3em;
@@ -371,7 +372,7 @@ body {
 	.loader-title {
 		letter-spacing: 0.22em;
 		margin-right: -0.22em;
-		font-size: min(136px, 11.2cqi);
+		font-size: min(124px, 9.0cqi);
 	}
 
 }

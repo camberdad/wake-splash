@@ -1,0 +1,323 @@
+import { Vector3, Quaternion, Euler } from '../engine/index.js';
+import { VEHICLES, MPH } from './Vehicles.js';
+import { craftStats } from './Upgrades.js';
+import { CraftVisual } from './craft/CraftFactory.js';
+import { applyLivery } from './craft/CraftMaterial.js';
+
+// An AI racer. It drives the same craft model as the player (same power, drag, launch and the same
+// grip-limited cornering, from the craft's specs and upgrades: CraftController's numbers), on a
+// kinematic body instead of the full rigid body:
+//
+//   * speed: accelerates with min( static thrust, P / u ) against the calibrated drag and the planing
+//     hump; plans its speed for the corners ahead (v <= sqrt( a_lat / curvature ), braking to it in time)
+//   * steering: pure pursuit of a point ahead on the racing line, with a lane offset to pass slower
+//     craft, its yaw rate limited by the craft's turning (turnG / turnR)
+//   * the water: four GPU water probes (bow, stern, port, starboard) set its heave, pitch and roll; it
+//     flies off a crest that falls away faster than gravity, and lands
+//   * skill (0..1): how close to the craft's limits it drives, how late it brakes
+//
+// The race (RaceGame) reads progress / lap / s and resolves contact with the player and the others.
+
+const GRAV = 9.81;
+const _q = new Quaternion(), _e = new Euler(), _v = new Vector3();
+const wrap = ( a ) => Math.atan2( Math.sin( a ), Math.cos( a ) );
+
+export class AIRacer {
+
+	constructor( { scene, query, material, glass, index } ) {
+
+		this.index = index;
+		this.isPlayer = false;
+		this.material = material;
+		this.visual = new CraftVisual( { material, glass, name: 'ai' + index } );
+		this.visual.group.visible = false;
+		scene.add( this.visual.group );
+		this.query = query;
+		this.slot = query ? query.allocate( 'ai' + index, 4 ) : - 1;
+		this.h = new Float32Array( 4 );
+		this.active = false;
+		this.pos = new Vector3();
+		this.vel = new Vector3();
+		this.quaternion = new Quaternion();
+
+	}
+
+	setup( { id, upgrades, livery, name, number, skill, asset } ) {
+
+		const def = this.def = VEHICLES[ id ];
+		this.id = id;
+		this.name = name;
+		this.number = number;
+		this.skill = skill;
+		this.asset = asset;
+		const st = this.stats = craftStats( id, upgrades );
+		const L = this.length = asset.lines.length;
+		this.beam = asset.lines.p.B;
+		this.m = st.mass;
+		const vmax = def.topSpeed * MPH;
+		this.T0 = st.launch * st.mass * GRAV;
+		this.humpK = def.type === 'boat' ? 0.16 : 0.12;
+		this.cd = Math.max( 1, ( st.stockPower / vmax - this._base( vmax ) ) / ( vmax * vmax ) ) / ( st.dragMul || 1 );
+		this.power = st.power;
+		const turn = def.turn || { g: 1.2, r: 1.5 };
+		this.turnG = turn.g * st.gripMul;
+		this.turnR = turn.r * st.steerMul;
+		this.visual.setAsset( asset );
+		applyLivery( this.material, { ...livery, number }, asset.livery );
+		this.visual.group.visible = true;
+		this.active = true;
+		this.boost = 0;
+		this.bottle = st.bottle;
+		this.drySide = 0;
+
+	}
+
+	_base( u ) {
+
+		const Fn = u / Math.sqrt( GRAV * this.length );
+		return this.m * GRAV * this.humpK * Math.exp( - ( ( ( Fn - 0.48 ) / 0.26 ) ** 2 ) ) + this.m * 0.008 * u + this.m * 0.15 * Math.min( u, 1 );
+
+	}
+
+	hide() {
+
+		this.active = false;
+		this.visual.group.visible = false;
+
+	}
+
+	place( slot, path ) {
+
+		this.pos.set( slot.x, 0, slot.z );
+		this.yaw = slot.yaw;
+		this.u = 0;
+		this.yawRate = 0;
+		this.vy = 0;
+		this.y = 0;
+		this.pitch = 0; this.roll = 0; this.lean = 0;
+		this.airborne = false;
+		this.lane = path.project( slot.x, slot.z ).lat;
+		this.laneTarget = this.lane;
+		this.lap = 0;
+		this.s = path.project( slot.x, slot.z ).s;
+		if ( path.loop && this.s > path.length / 2 ) this.s -= path.length; // behind the line
+		this.progress = this.s;
+		this.finished = false;
+		this.throttle = 0;
+		this.rpm = 0.12;
+		this.steer = 0;
+		this.vel.set( 0, 0, 0 );
+		this.pose( 0 );
+
+	}
+
+	// the fastest it should be going at distance d ahead along the course (corner speed)
+	cornerSpeed( path, s ) {
+
+		const p = path.at( s, this._tmp || ( this._tmp = {} ) );
+		const k = Math.abs( p.k );
+		const aLat = this.turnG * GRAV * ( 0.82 + 0.16 * this.skill );
+		const vR = k > 1e-4 ? Math.sqrt( aLat / k ) : 1e3;
+		const vYaw = k > 1e-4 ? this.turnR / k : 1e3;
+		return Math.min( vR, vYaw );
+
+	}
+
+	update( dt, ctx ) {
+
+		if ( ! this.active ) return;
+		const path = ctx.path;
+		const def = this.def;
+		// ---- where it is on the course
+		const pr = path.project( this.pos.x, this.pos.z, this.s - this.lap * path.length * 0 );
+		let s = pr.s;
+		// unwrap s across the start line (progress keeps counting laps)
+		if ( path.loop ) {
+
+			const prev = ( ( this.s % path.length ) + path.length ) % path.length;
+			let ds = s - prev;
+			if ( ds < - path.length / 2 ) ds += path.length;
+			if ( ds > path.length / 2 ) ds -= path.length;
+			this.s += ds;
+
+		} else this.s = s;
+
+		this.progress = this.s;
+		this.lat = pr.lat;
+
+		// ---- speed plan: the slowest corner ahead, braked to in time
+		const go = ctx.go && ! this.finished;
+		const vTop = def.topSpeed * MPH * Math.cbrt( this.power / this.stats.stockPower * this.stats.dragMul ) * ( 0.95 + 0.06 * this.skill ) * ( ctx.rubber || 1 );
+		let vWant = vTop;
+		const brake = 5 + 4 * this.skill; // m/s^2 the AI is willing to brake at
+		const look = Math.max( 40, this.u * 3.5 );
+		for ( let d = 8; d < look; d += 8 ) {
+
+			const vc = this.cornerSpeed( path, this.s + d );
+			const v = Math.sqrt( vc * vc + 2 * brake * d );
+			if ( v < vWant ) vWant = v;
+
+		}
+
+		if ( this.finished ) vWant = Math.min( vWant, 8 );
+		if ( ! go ) vWant = 0;
+		// ---- engine: thrust / drag like the player's craft
+		const u = this.u;
+		this.throttle = vWant > u + 0.3 ? 1 : vWant < u - 1.5 ? - 0.2 : Math.max( 0.3, Math.min( 1, ( vWant - u ) * 0.5 + 0.6 ) );
+		if ( ! go ) this.throttle = ctx.countdown ? 0.25 + 0.2 * Math.sin( ctx.time * 6 + this.index ) : 0;
+		const n = Math.max( 0, this.throttle );
+		this.rpm += ( Math.max( 0.12, n ) * ( this.airborne ? 1.1 : 1 ) - this.rpm ) * Math.min( 1, dt * 3 );
+		// nitrous: the AI fires it on a straight, out of the corner
+		if ( go && this.bottle > 0 && this.skill > 0.3 && Math.abs( path.at( this.s + 60 ).k ) < 0.004 && u > vTop * 0.6 && ctx.time % 7 < dt * 2 ) this.boostT = Math.min( this.bottle, 2.5 );
+		this.boostT = Math.max( 0, ( this.boostT || 0 ) - dt );
+		const boost = this.boostT > 0 ? 1 + this.stats.boostMul : 1;
+		let F = 0;
+		if ( go && this.throttle > 0 && ! this.airborne ) F = Math.min( this.T0 * boost * n, this.power * boost * n * n / Math.max( 0.5, u ) );
+		const drag = this.cd * u * u + this._base( u );
+		const brakeF = go && this.throttle < 0 ? this.T0 * 0.55 : 0;
+		let a = ( F - drag * ( this.airborne ? 0.05 : 1 ) - brakeF ) / this.m;
+		this.u = Math.max( 0, u + a * dt );
+		// ---- steering: pure pursuit of a point ahead on the line, in its lane
+		this.updateLane( ctx, dt );
+		const la = Math.max( 14, this.u * 1.1 + this.length * 2 );
+		const tp = path.at( this.s + la );
+		const tx = tp.x + tp.nx * this.lane, tz = tp.z + tp.nz * this.lane;
+		const want = Math.atan2( tx - this.pos.x, tz - this.pos.z );
+		const err = wrap( want - this.yaw );
+		const rMax = Math.min( this.turnR, this.turnG * GRAV / Math.max( 1, this.u ) ) * ( go ? 1 : 0.2 );
+		const rWant = Math.max( - rMax, Math.min( rMax, err * ( 1.6 + this.u * 0.04 ) ) );
+		this.yawRate += ( rWant - this.yawRate ) * Math.min( 1, dt * ( def.type === 'boat' ? 4 : 7 ) );
+		if ( this.airborne ) this.yawRate *= 0.98;
+		this.yaw = wrap( this.yaw + this.yawRate * dt );
+		this.steer = rMax > 1e-3 ? Math.max( - 1, Math.min( 1, this.yawRate / rMax ) ) : 0;
+		// speed lost turning (drag from the drift and the chine)
+		this.u *= 1 - Math.abs( this.yawRate ) * this.u * 0.0004 * dt * 60 * ( def.type === 'boat' ? 0.5 : 1 );
+		// ---- move
+		const fx = Math.sin( this.yaw ), fz = Math.cos( this.yaw );
+		this.vel.set( fx * this.u, this.vy, fz * this.u );
+		this.pos.x += fx * this.u * dt;
+		this.pos.z += fz * this.u * dt;
+		// keep off the land: steer back toward the course if it drifts into the shallows
+		if ( ctx.terrain && ctx.terrain.heightAt( this.pos.x, this.pos.z ) > - 0.6 ) {
+
+			const c = path.at( this.s );
+			this.pos.x += ( c.x - this.pos.x ) * dt * 2;
+			this.pos.z += ( c.z - this.pos.z ) * dt * 2;
+			this.u *= 1 - dt * 2;
+
+		}
+
+		this.pose( dt );
+
+	}
+
+	// choose a lane: hold the racing line, move over to pass a slower craft ahead, keep off the buoys
+	updateLane( ctx, dt ) {
+
+		const path = ctx.path, half = path.track.width * 0.5 - this.beam;
+		let target = this.laneTarget;
+		for ( const o of ctx.racers ) {
+
+			if ( o === this || ! o.active ) continue;
+			const ds = o.progress - this.progress;
+			if ( ds > 0 && ds < 18 + this.u * 0.5 ) {
+
+				const dl = ( o.lat ?? 0 ) - this.lane;
+				if ( Math.abs( dl ) < this.beam + ( o.beam || 1.2 ) + 1.2 ) {
+
+					// pass on the side with more room
+					const side = ( o.lat ?? 0 ) > 0 ? - 1 : 1;
+					target = ( o.lat ?? 0 ) + side * ( this.beam + ( o.beam || 1.2 ) + 2 );
+
+				}
+
+			}
+
+		}
+
+		// drift back toward the racing line (a little to the inside of the next corner)
+		const k = path.at( this.s + 40 ).k;
+		const inside = Math.max( - 1, Math.min( 1, k * 60 ) ) * half * 0.5;
+		target += ( inside + this.drySide - target ) * Math.min( 1, dt * 0.25 );
+		this.laneTarget = Math.max( - half, Math.min( half, target ) );
+		this.lane += ( this.laneTarget - this.lane ) * Math.min( 1, dt * 0.9 );
+
+	}
+
+	// the water under it: heave, pitch and roll from the four probes; jumps off falling crests
+	pose( dt ) {
+
+		const q = this.query;
+		const fx = Math.sin( this.yaw ), fz = Math.cos( this.yaw );
+		const L = this.length * 0.42, B = this.beam * 0.45;
+		const pts = [ [ fx * L, fz * L ], [ - fx * L, - fz * L ], [ fz * B, - fx * B ], [ - fz * B, fx * B ] ];
+		if ( q && this.slot >= 0 ) {
+
+			if ( q.cpuValid ) for ( let i = 0; i < 4; i ++ ) {
+
+				const h = q.cpu[ ( this.slot + i ) * 4 ];
+				if ( Number.isFinite( h ) && Math.abs( h ) < 8 ) this.h[ i ] = h;
+
+			}
+
+			for ( let i = 0; i < 4; i ++ ) q.setPoint( this.slot + i, this.pos.x + pts[ i ][ 0 ] + this.vel.x * q.latency, this.pos.z + pts[ i ][ 1 ] + this.vel.z * q.latency );
+
+		}
+
+		const mean = ( this.h[ 0 ] + this.h[ 1 ] + this.h[ 2 ] + this.h[ 3 ] ) / 4;
+		const Fn = this.u / Math.sqrt( GRAV * this.length );
+		const rise = 0.12 * Math.min( 1, Math.max( 0, ( Fn - 0.4 ) / 0.8 ) ) * Math.sqrt( this.length / 3 );
+		const target = mean + rise;
+		if ( dt > 0 ) {
+
+			if ( this.y > target + 0.05 ) {
+
+				// above the water: falling
+				this.vy -= GRAV * dt;
+				this.airborne = this.y > target + 0.25;
+
+			} else {
+
+				const k = 60, c = 12;
+				this.vy += ( k * ( target - this.y ) - c * this.vy ) * dt;
+				if ( this.airborne && this.vy < - 2 && this.onLand ) this.onLand( this, Math.min( 1, - this.vy / 7 ) );
+				this.airborne = false;
+
+			}
+
+			this.y += this.vy * dt;
+			if ( this.y < target - 0.3 ) {
+
+				this.y = target - 0.3;
+				this.vy = Math.max( this.vy, 0 );
+
+			}
+
+		}
+
+		const wavePitch = Math.atan2( this.h[ 0 ] - this.h[ 1 ], 2 * L );
+		const waveRoll = Math.atan2( this.h[ 2 ] - this.h[ 3 ], 2 * B );
+		const k = Math.min( 1, dt * ( this.airborne ? 1.2 : 6 ) );
+		const trim = ( 2.5 + 4 * Math.exp( - ( ( ( Fn - 0.6 ) / 0.3 ) ** 2 ) ) ) * Math.PI / 180;
+		this.pitch += ( ( this.airborne ? this.pitch - 0.08 * dt * 4 : wavePitch * 0.8 + trim * Math.min( 1, Fn ) ) - this.pitch ) * k;
+		const leanMax = ( this.def.lean || 10 ) * Math.PI / 180;
+		this.lean += ( Math.max( - leanMax, Math.min( leanMax, this.yawRate * this.u / GRAV * leanMax ) ) - this.lean ) * Math.min( 1, dt * 5 );
+		this.roll += ( waveRoll * 0.7 - this.roll ) * k;
+		const g = this.visual.group;
+		g.position.set( this.pos.x, this.y, this.pos.z );
+		// yaw, then pitch (bow up = - about x), then roll (port down = - about z)
+		_q.setFromEuler( _e.set( - this.pitch, this.yaw, - ( this.roll + this.lean ), 'YXZ' ) );
+		g.quaternion.copy( _q );
+		this.quaternion.copy( _q );
+		this.prop = ( ( this.prop || 0 ) + this.rpm * 40 * dt ) % ( Math.PI * 2 );
+		this.visual.update( this.steer, this.lean, Math.min( 1, this.u / 25 ), this.prop );
+
+	}
+
+	get speedMph() {
+
+		return this.u / MPH;
+
+	}
+
+}

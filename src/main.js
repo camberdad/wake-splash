@@ -17,6 +17,42 @@ if ( /[?&]bench\b/.test( location.search ) ) {
 	window.requestAnimationFrame = ( cb ) => document.visibilityState === 'hidden' ? setTimeout( () => cb( performance.now() ), 16 ) : raf( cb );
 	window.cancelAnimationFrame = ( id ) => ( clearTimeout( id ), caf( id ) );
 
+} else if ( /[?&](lab|autotest)\b/.test( location.search ) ) {
+
+	// development views: a frame comes from rAF or, in an embedded / throttled view where rAF stalls, a timer
+	const raf = window.requestAnimationFrame.bind( window ), caf = window.cancelAnimationFrame.bind( window );
+	let next = 1;
+	const live = new Map();
+	window.requestAnimationFrame = ( cb ) => {
+
+		const id = next ++;
+		const fire = ( t ) => {
+
+			if ( ! live.has( id ) ) return;
+			const h = live.get( id );
+			live.delete( id );
+			caf( h.r );
+			clearTimeout( h.t );
+			cb( t );
+
+		};
+		live.set( id, { r: raf( fire ), t: setTimeout( () => fire( performance.now() ), 40 ) } );
+		return id;
+
+	};
+	window.cancelAnimationFrame = ( id ) => {
+
+		const h = live.get( id );
+		if ( h ) {
+
+			caf( h.r );
+			clearTimeout( h.t );
+			live.delete( id );
+
+		}
+
+	};
+
 }
 
 const ui = new UI();
@@ -61,42 +97,28 @@ app.init( ( p, text, until, ms ) => ui.setLoading( p, text, until, ms ) ).then( 
 		if ( app.qs.has( 'wdbg' ) && app.waterMaterial ) app.waterMaterial.debugMode.value = Number( app.qs.get( 'wdbg' ) );
 		if ( app.qs.has( 'shots' ) ) window.__job = window.__bench.shots( app.qs.get( 'shots' ).split( ',' ), { tag: app.qs.get( 'tag' ) || 'shot', dt: Number( app.qs.get( 'dt' ) ) || 0, seq: Number( app.qs.get( 'seq' ) ) || 1, every: Number( app.qs.get( 'every' ) ) || 1 } );
 
+	} else if ( app.qs.has( 'lab' ) ) {
+
+		app.start();
+		await ( await import( './race/Lab.js' ) ).runLab( app );
+		return;
+
 	} else {
 
 		app.start();
-		// while playing: check for a new release now and then, and offer to return to the home screen
-		// (the home screen is the "Click to set sail" overlay: an update installs itself there)
-		startUpdateWatch( VERSION, { isHomeScreen: () => !! ui._start, onBeforeReload: () => app.game && app.game.state.save() } );
+		// while playing: check for a new release now and then; it installs itself from the main menu
+		startUpdateWatch( VERSION, { isHomeScreen: () => !! ( app.game && app.game.mode === 'menu' ), onBeforeReload: () => app.game && app.game.state.save() } );
+		// (Wake Splash: no "set sail" screen: the race menu is the home screen; the first click / tap on
+		// it starts the sound)
+		app.input.enabled = true;
 
 	}
-	// the start screen's High Scores button opens the shared board (src/game/HighScores.js)
-	const hsBtn = ui.startEl && ui.startEl.querySelector( '.tw-start-hs-btn' );
-	if ( hsBtn ) hsBtn.addEventListener( 'click', ( e ) => {
-
-		e.stopPropagation();
-		if ( app.game && app.game.highScores ) app.game.highScores.open();
-
-	} );
-	// setting sail from the title screen (shown again from the Escape menu: app.onSail, src/game/PauseMenu.js)
-	const onSail = app.onSail = () => {
-
-		app.input.requestLock();
-		// (1.24) on a phone or tablet: full screen, from this tap
-		app.fullscreenOnSail();
-		if ( app.audio ) app.audio.resume();
-		// "Multiplayer": join the open sea with everyone else online (src/game/Multiplayer.js)
-		if ( ui.startMode === 'multi' && app.game && app.game.multiplayer ) app.game.multiplayer.start( ui.startName );
-		// the high-score board: from now on this captain's time at sea counts and their row syncs
-		if ( app.game && app.game.highScores ) app.game.highScores.start( ui.startName );
-
-	};
-	ui.showStartOverlay( onSail );
 
 } ).catch( ( e ) => {
 
 	console.error( e );
 	// (1.23) no WebGPU: say which browsers have it, phones included
-	if ( e && ( e.code === 'no-webgpu' || e.code === 'no-adapter' ) ) ui.setLoadingError( `Water Wars needs WebGPU, which ${ e.code === 'no-webgpu' ? 'this browser doesn\'t have' : 'this device\'s graphics can\'t provide here' }. Try the latest Chrome or Edge (on a computer or an Android phone, Android 12 or newer) or Safari on iOS / iPadOS 26 or macOS 26 and newer.` );
+	if ( e && ( e.code === 'no-webgpu' || e.code === 'no-adapter' ) ) ui.setLoadingError( `Wake Splash needs WebGPU, which ${ e.code === 'no-webgpu' ? 'this browser doesn\'t have' : 'this device\'s graphics can\'t provide here' }. Try the latest Chrome or Edge (on a computer or an Android phone, Android 12 or newer) or Safari on iOS / iPadOS 26 or macOS 26 and newer.` );
 	else ui.setLoadingError( 'Something went wrong: ' + e.message );
 
 } );

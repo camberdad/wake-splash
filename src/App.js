@@ -26,7 +26,6 @@ import { WORLD } from './world/WorldLayout.js';
 import { Colliders } from './world/Colliders.js';
 import { Village } from './world/Village.js';
 import { Reef } from './world/Reef.js';
-import { BoatModel } from './world/BoatModel.js';
 import { Rocks } from './world/Rocks.js';
 import { Debris } from './world/Debris.js';
 import { Wildlife } from './world/wildlife/Wildlife.js';
@@ -42,7 +41,7 @@ import { Caustics } from './ocean/Caustics.js';
 import { installUnderwaterLighting } from './ocean/UnderwaterLighting.js';
 import { RefractionPass } from './ocean/RefractionPass.js';
 import { installGroundBounce } from './materials/GroundBounce.js';
-import { LocalLights, addVillageLights, addBoatLights } from './materials/LocalLights.js';
+import { LocalLights, addVillageLights } from './materials/LocalLights.js';
 import { WaterQuery } from './ocean/WaterQuery.js';
 import { Breakers } from './ocean/Breakers.js';
 import { SurfFoam } from './ocean/SurfFoam.js';
@@ -56,10 +55,15 @@ import { PostFX } from './post/PostFX.js';
 import { AirHaze } from './post/AirHaze.js';
 import { FlyCamera } from './player/FlyCamera.js';
 import { Player } from './player/Player.js';
-import { Game } from './game/Game.js';
-import { STAND } from './game/FishStand.js';
-import { CHANDLERY } from './game/Chandlery.js';
-import { BoatController } from './player/BoatController.js';
+// Wake Splash: the race craft, their physics and the racing game in place of Water Wars' fishing / combat
+import { RaceGame } from './race/RaceGame.js';
+import { RaceState } from './race/RaceState.js';
+import { CraftRig } from './race/CraftRig.js';
+import { CraftController } from './race/CraftController.js';
+import { buildCraftAsset } from './race/craft/CraftFactory.js';
+import { createCraftMaterial, createCraftGlass } from './race/craft/CraftMaterial.js';
+import { VEHICLES } from './race/Vehicles.js';
+import { craftStats } from './race/Upgrades.js';
 import { BoatSpray } from './player/BoatSpray.js';
 import { WakeSim } from './ocean/WakeSim.js';
 import { Vegetation } from './world/Vegetation.js';
@@ -196,10 +200,17 @@ export class App {
 		await progress( 'reef', 'Growing the reef…' );
 		this.reef = new Reef( { scene, terrain: this.terrainData, shoreField: this.shoreField } );
 
-		this.boat = new BoatModel();
+		// Wake Splash: the player's craft. One livery material per racer slot (the player and seven AI), made
+		// now so their pipelines compile behind the loading screen; the craft chosen in the garage last time
+		this.craftMats = [];
+		for ( let i = 0; i < 8; i ++ ) this.craftMats.push( createCraftMaterial( 'racer' + i ) );
+		this.craftGlass = createCraftGlass();
+		this.boat = new CraftRig( { material: this.craftMats[ 0 ], glass: this.craftGlass } );
+		this._firstCraft = RaceState.peekSelected();
+		const firstAsset = await buildCraftAsset( this._firstCraft );
+		this.boat.setAsset( firstAsset );
 		scene.add( this.boat.group );
 		this.boat.group.position.copy( WORLD.boatDock.position );
-		this.boat.group.rotation.y = WORLD.boatDock.heading;
 
 		// ---------------------------------------------------------------- ocean
 		await progress( 'ocean', 'Simulating the ocean…' );
@@ -251,7 +262,6 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 
 		} );
 		underwaterMode( this.village.group, 'lite' );
-		underwaterMode( this.boat.group, 'lite' );
 		if ( this.vegetation ) underwaterMode( this.vegetation.group, 'none' );
 
 		this.underwaterLighting = installUnderwaterLighting( {
@@ -270,7 +280,6 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// flashlight (L): nearest few packed into one small uniform array each frame
 		this.localLights = new LocalLights();
 		addVillageLights( this.localLights, this.village );
-		addBoatLights( this.localLights, this.boat );
 		// rough, large or heavily overdrawn surfaces (ground, rocks, debris, foliage) take the local
 		// lights as Lambert only; the village, pier and boat get the full BRDF (glints on wet wood, metal)
 		for ( const root of [ this.terrain.mesh, this.rocks.group, this.debris && this.debris.group, this.vegetation && this.vegetation.group ] ) if ( root ) root.traverse( ( o ) => {
@@ -325,7 +334,8 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// dust, pollen, salt aerosol, seed fluff and gnats drifting around the camera
 		this.airMotes = new AirMotes( { terrain: this.terrainGPU, clouds: this.clouds, csm: this.csm, reversedDepth: true } );
 		scene.add( this.airMotes.mesh );
-		this.boatCtl = new BoatController( { model: this.boat, query: this.query, terrain: this.terrainData, colliders: this.colliders } );
+		this.boatCtl = new CraftController( { model: this.boat, query: this.query, terrain: this.terrainData, colliders: this.colliders } );
+		this.boatCtl.setCraft( VEHICLES[ this._firstCraft ], firstAsset.lines, craftStats( this._firstCraft ) );
 		this.boatSpray = new BoatSpray( { boat: this.boatCtl, spray: this.spray } );
 		// humpback cruising the deep water around the island (model fetched from public/models/whale)
 		this.whale = new Whale( { scene, terrain: this.terrainData, query: this.query, spray: this.spray } );
@@ -379,17 +389,9 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// the player's volumes and mute, from the last visit (1.21: the Audio tab in the Escape menu)
 		applyAudio( this.audio, loadAudioSettings( audioStorage() ) );
 		this.player.audio = this.audio;
-		// the fishing game (rod, bites, catch, cooler, fish stand)
-		this.game = new Game( this );
-		// the lanterns at Joe's fish stand and Marta's chandlery (lit from dusk like the village lamps);
-		// positions are in each stall's frame (x right, z toward the customer), turned by its yaw
-		for ( const [ s, lx, ly, lz ] of [ [ STAND, - 0.9, 1.85, 0.1 ], [ CHANDLERY, - 0.75, 1.58, - 1.45 ] ] ) {
-
-			const c = Math.cos( s.yaw ), sn = Math.sin( s.yaw );
-			const x = s.x + lx * c + lz * sn, z = s.z - lx * sn + lz * c;
-			this.localLights.add( { position: new Vector3( x, this.terrainData.heightAt( s.x, s.z ) + ly, z ), color: new Color( 1.0, 0.72, 0.42 ), intensity: 5 * 1.5, range: 11, kind: 'lantern', flicker: 0.08 } );
-
-		}
+		// Wake Splash: the racing game (menus, garage, career, races, free ride)
+		this.game = new RaceGame( this );
+		await this.game.ready;
 
 		this.boatCtl.onSlam = ( s ) => this.audio && this.audio.hullSlap( s );
 		engine.domElement.addEventListener( 'click', () => {
@@ -699,10 +701,13 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 			if ( this.ui ) this.ui.ui.toast( this.audio.muted ? 'Sound off' : 'Sound on' );
 
 		}
+		// (Wake Splash: the race controls go in before the physics; the race camera follows after it)
+		if ( this.game && this.game.preUpdate ) this.game.preUpdate( dt );
 		this.boatCtl.update( dt );
 		this.boatSpray.update( dt );
 		this.wake.update( dt );
 		if ( this.freeCam ) this.fly.update( dt );
+		else if ( this.game && this.game.ownsCamera ) this.game.updateCamera( dt );
 		else this.player.update( dt );
 		this.game.update( dt );
 		if ( this.touch ) this.touch.update();
@@ -794,9 +799,9 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		this._desktopLive = { ...readLive( this ), ...( device.isMobile ? { renderScale: this.qs.has( 'scale' ) ? this.settings.renderScale : profileFor( 'desktop' ).renderScale } : {} ) };
 		const blocked = () => {
 
-			const g = game(), h = g && g.hud;
-			if ( ! h || ui._start || ui._panelOpen || ui._help || ui._menu || ui._photo || this.freeCam ) return true;
-			return !! ( h.invOpen || h.standOpen || h.sortOpen || ( g.pause && g.pause.open ) || ( g.highScores && g.highScores.isOpen ) );
+			const g = game();
+			if ( ! g || ui._start || ui._panelOpen || ui._help || ui._menu || ui._photo || this.freeCam ) return true;
+			return !! ( ( g.menu && g.menu.visible ) || g.paused || g.mode === 'menu' );
 
 		};
 
@@ -824,7 +829,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 			this.input.touchMode = mobile;
 			if ( mobile && ! this.touch ) this.touch = new TouchControls( { input: this.input, canvas: this.engine.domElement, root: ui.root, isBlocked: blocked, onFullscreen: fs.api ? () => this.toggleFullscreen() : null,
 				// (1.24.1) the Cast / Fire and Reel / Cannon words: aboard a boat, and the rod out
-				context: () => ( { aboard: this.player.mode === 'boat' || this.player.mode === 'deck', rod: !! ( this.game && this.game.rod && this.game.rod.equipped ) } ) } );
+				context: () => ( { aboard: true, rod: false } ) } );
 			if ( this.touch ) this.touch.enable( mobile );
 			// the start screen's button: "Tap to set sail" on a phone
 			const cta = document.querySelector( '.tw-start-cta span:last-child' );
@@ -899,7 +904,7 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 			nearPier: Math.abs( p.x - WORLD.pier.x ) < 12 && p.z > WORLD.pier.zStart - 5 && p.z < WORLD.pier.zEnd + 8,
 			boat: {
 				active: this.boatCtl.driven, rpm: this.boatCtl.rpm, throttle: this.boatCtl.throttle, speed: this.boatCtl.velocity.length(),
-				position: this.boat.group.position, listenerInside: this.player.mode === 'boat' && this.player.camMode === 'first',
+				position: this.boat.group.position, listenerInside: false,
 			},
 		} );
 

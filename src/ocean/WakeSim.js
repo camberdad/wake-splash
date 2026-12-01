@@ -12,8 +12,9 @@ const SIZE = N * CELL; // window size (m)
 const DEPTHS = [ Infinity, 6, 1.8, 0.6 ];
 const SPONGE = 22; // absorbing band at the window edges (cells)
 // boat-frame box of the near-field template (steady wave pattern under the hull)
-const TW = 32, TH = 88; // 0.1 m texels (steep pressure near the stem: keep resampling errors small)
-const TX0 = - 1.6, TX1 = 1.6, TZ0 = - 4.4, TZ1 = 4.4;
+const TW = 48, TH = 144; // 0.1 m texels (steep pressure near the stem: keep resampling errors small)
+// (Wake Splash: wide and long enough for a 13 m offshore boat; was 3.2 x 8.8 m for the lobster boat)
+const TX0 = - 2.4, TX1 = 2.4, TZ0 = - 7.2, TZ1 = 7.2;
 
 // WGSL float literal
 const f = ( x ) => {
@@ -100,6 +101,10 @@ export class WakeSim {
 			aerGain: [ 'f32', 1 ],
 			aerOut: [ 'f32', 0.3 ], // output aeration at saturation (0..1)
 			nearRate: [ 'f32', 1 ],
+			// Wake Splash: the hull in use (its footprint map spans x 0..hull.x, z hull.y..hull.y + hull.z;
+			// zAft its transom), set by setHull when the craft changes
+			hull: [ 'vec3f', new Vector3( 1.9, - 5, 10 ) ],
+			zAft: [ 'f32', - 4 ],
 		}, { label: 'wake kernel params' } );
 		const R = this.readerParams = new UniformBlock( 'WakeParams', {
 			center: 'vec2f', boatPos: 'vec2f', boatRot: 'vec2f', dead: 'vec2f',
@@ -187,8 +192,11 @@ export class WakeSim {
 
 		const L = this.lines;
 		const NX = 24, NZ = 112;
-		const X1 = 1.9, Z0 = L.zAft - 0.8, Z1 = L.wlEnd + 0.8;
-		const R = 0.55;
+		let maxHB = 0;
+		for ( let z = L.wlStart ?? L.zAft; z <= ( L.wlEnd ?? L.zBow ); z += 0.05 ) maxHB = Math.max( maxHB, L.halfBeamAt( z ) );
+		const X1 = Math.max( 0.9, maxHB + 0.6 ), Z0 = L.zAft - 0.8, Z1 = ( L.wlEnd ?? L.zBow ) + 0.8;
+		// the blur (grid scale): smaller for a small hull, so a jet ski's footprint isn't smeared away
+		const R = Math.min( 0.55, Math.max( 0.3, maxHB * 0.45 ) );
 		const data = new Uint16Array( NX * NZ );
 		for ( let iz = 0; iz < NZ; iz ++ ) {
 
@@ -217,8 +225,20 @@ export class WakeSim {
 		}
 
 		// linear filter, clamp (smpLinearClamp)
-		this.hullTex = new Texture( { label: 'wakeHull', width: NX, height: NZ, format: 'r16float', data, sampler: 'linearClamp' } );
+		if ( this.hullTex ) this.hullTex.upload( data );
+		else this.hullTex = new Texture( { label: 'wakeHull', width: NX, height: NZ, format: 'r16float', data, sampler: 'linearClamp' } );
 		this.hullBox = { X1, Z0, Z1 };
+		this.kernelParams.fields.hull.value.set( X1, Z0, Z1 - Z0 );
+		this.kernelParams.fields.zAft.value = L.zAft;
+
+	}
+
+	// Wake Splash: a new craft (its lines): the hull's footprint in the wave simulation follows it
+	setHull( lines ) {
+
+		this.lines = lines;
+		this._bakeHull();
+		this.uReset.value = 1;
 
 	}
 
@@ -299,8 +319,6 @@ export class WakeSim {
 
 	_buildKernels() {
 
-		const HB = this.hullBox;
-		const L = this.lines;
 
 		// constants + hashes shared by the kernels and the readers
 		this.commonModule = new ShaderModule( {
@@ -397,7 +415,7 @@ fn wakeDepthWeights( d: f32 ) -> vec4f {
 
 // hull immersion (m) at boat-frame (x, z): design immersion + scheduled heave / trim
 fn wakeImmersionAt( x: f32, z: f32 ) -> f32 {
-	let huv = vec2f( abs( x ) / ${ f( HB.X1 ) }, ( z - ${ f( HB.Z0 ) } ) / ${ f( HB.Z1 - HB.Z0 ) } );
+	let huv = vec2f( abs( x ) / wk.hull.x, ( z - wk.hull.y ) / wk.hull.z );
 	let D = textureSampleLevel( wakeHullTex, smpLinearClamp, huv, 0.0 ).x;
 	return max( D + wk.trim.x + wk.trim.y * x + wk.trim.z * z, 0.0 ) * smoothstep( 0.0, 0.04, D );
 }
@@ -465,8 +483,8 @@ fn wakeCell( col: u32, row: u32 ) -> vec4f {
 	let entry = max( ( wakeImmersionAt( bx, bz - e ) - wakeImmersionAt( bx, bz + e ) ) / ( 2.0 * e ), 0.0 );
 	// transom stern at speed: the flow separates at the transom and leaves a hollow behind it
 	// (then the rooster tail and the quarter waves)
-	let aft = ${ f( L.zAft ) } - bz;
-	let hollow = wakeImmersionAt( bx, ${ f( L.zAft + 0.25 ) } ) * exp( - max( aft, 0.0 ) / wk.hollow ) * smoothstep( - 0.3, 0.3, aft );
+	let aft = wk.zAft - bz;
+	let hollow = wakeImmersionAt( bx, wk.zAft + 0.25 ) * exp( - max( aft, 0.0 ) / wk.hollow ) * smoothstep( - 0.3, 0.3, aft );
 	let P = ( max( Ph, hollow * wk.hollowK ) + entry * wk.dyn ) * wk.source;
 
 	// on a (re)start the water under the hull is already displaced: no transient
@@ -492,7 +510,7 @@ fn wakeCell( col: u32, row: u32 ) -> vec4f {
 	// propeller wash / transom wake (boat frame): widens behind the transom, streaky
 	// (lateral noise that changes as the boat moves on) and patchy
 	let time = frame.time;
-	let behind = ${ f( L.zAft ) } - bz;
+	let behind = wk.zAft - bz;
 	let washW = max( behind, 0.0 ) * 0.1 + wk.washW;
 	let inWash = smoothstep( - 0.6, 0.3, behind ) * smoothstep( 7.0, 1.5, behind ) * smoothstep( washW, washW * 0.3, abs( bx ) );
 	let streak = wakeNoise( vec2f( bx * 1.7, time * 0.9 ) );
@@ -682,7 +700,7 @@ ${ stages( 'shCol', [ 0, N ], 1 ) }
 			let mean = prev + ( eta - prev ) * wk.nearRate;
 			wakeNearBuf[ k ] = mean;
 			let border = tx == 0u || tx == WAKE_TW - 1u || tz == 0u || tz == WAKE_TH - 1u;
-			let D = textureSampleLevel( wakeHullTex, smpLinearClamp, vec2f( abs( bx ) / ${ f( HB.X1 ) }, ( bz - ${ f( HB.Z0 ) } ) / ${ f( HB.Z1 - HB.Z0 ) } ), 0.0 ).x;
+			let D = textureSampleLevel( wakeHullTex, smpLinearClamp, vec2f( abs( bx ) / wk.hull.x, ( bz - wk.hull.y ) / wk.hull.z ), 0.0 ).x;
 			let m = select( smoothstep( 0.0, 0.03, D ), 0.0, border );
 			textureStore( wakeNearOut, vec2u( tx, tz ), vec4f( mean, m, 0.0, 0.0 ) );
 		}
