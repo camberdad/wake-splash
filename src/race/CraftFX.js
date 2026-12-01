@@ -1,19 +1,30 @@
 import { Vector3 } from '../engine/index.js';
 import { SPRAY } from '../fx/Spray.js';
 
-// Spray from the race craft, into Water Wars' shared GPU spray pool:
-//   rooster tail   the jet pump / surface prop throwing a plume up and astern (a hydroplane's is huge)
-//   chine sheets   the spray rails peeling sheets of water off to the sides on the plane
-//   wash           white water churned behind the transom
-//   landing        a burst when a hull lands from a jump
-// The pool takes 32 emit requests a frame and the player's hull spray uses its share (BoatSpray), so each
-// frame this hands out a small budget, nearest craft first.
+// Spray from the race craft, into Water Wars' shared GPU spray pool (particles are expanded, simulated
+// and drawn on the GPU: one instanced draw for the whole pool; drops that fall back leave foam on the
+// water). Two families, kept apart:
+//
+//   continuous   what a planing hull throws all the time, light and steady:
+//                  rooster tail  the jet pump / surface prop throwing a plume up and astern
+//                  chine sheets  the spray rails peeling thin sheets of water off to the sides
+//   impact       short, heavy bursts driven by how hard the hull meets the water:
+//                  wave impact   the bow burying into an oncoming crest (the hull's immersion rising fast)
+//                  landing       a hull coming down from a jump (its vertical speed at touchdown)
+//                Each scales with the impact speed and the hull's size: a 0.3 m chop barely sprays, a 3 m
+//                drop throws a wall of white water.
+//
+// Cost: the pool takes 32 emit requests a frame (the player's own hull spray, Water Wars' BoatSpray, has
+// its share), and this keeps a particle cap per frame across every craft; continuous spray thins out with
+// distance (nearest craft first, none past 260 m), impacts always get their share first.
 
 const _p = new Vector3(), _v = new Vector3(), _f = new Vector3(), _s = new Vector3(), _u = new Vector3();
-const OPT_R = { spread: 0.35, jitter: 0.15, life: 1.4, sizeJitter: 0.6 };
-const OPT_M = { spread: 0.5, jitter: 0.4, life: 2.2, sizeJitter: 0.6 };
-const OPT_S = { spread: 0.6, jitter: 0.1, life: 0.9, sizeJitter: 0.5 };
-const OPT_L = { spread: 1.2, jitter: 0.6, life: 1.5, sizeJitter: 0.7 };
+const OPT_R = { spread: 0.35, jitter: 0.15, life: 1.3, sizeJitter: 0.6 };
+const OPT_M = { spread: 0.5, jitter: 0.4, life: 2.0, sizeJitter: 0.6 };
+const OPT_S = { spread: 0.6, jitter: 0.1, life: 0.8, sizeJitter: 0.5 };
+const OPT_I = { spread: 1.1, jitter: 0.5, life: 1.4, sizeJitter: 0.7 };
+const OPT_D = { spread: 1.4, jitter: 0.7, life: 1.6, sizeJitter: 0.8 };
+const CAP = 700; // particles a frame, all craft
 
 export class CraftFX {
 
@@ -21,6 +32,7 @@ export class CraftFX {
 
 		this.spray = spray;
 		this.budget = 0;
+		this.left = CAP;
 		this.t = 0;
 
 	}
@@ -30,28 +42,37 @@ export class CraftFX {
 		this.t += dt;
 		// what the pool has left this frame, minus a reserve for the player's hull spray / the surf
 		this.budget = Math.max( 0, 32 - ( this.spray.nReq || 0 ) - 10 );
+		this.left = CAP * Math.min( 1, dt * 60 );
 		this.dt = dt;
 
 	}
 
 	_emit( p, v, n, size, kind, opts ) {
 
+		n = Math.min( n, this.left );
 		if ( this.budget <= 0 || n < 1 ) return;
 		this.budget --;
+		this.left -= n;
 		this.spray.emit( p, v, n, size, kind, opts );
 
 	}
 
-	// c: { pos (craft origin, world), quat, vel, speed (m/s fwd), def, anchors, airborne, throttle, dist (to the camera), lines }
+	// c: { pos (craft origin, world), quat, vel, speed (m/s fwd), def, anchors, airborne, throttle, dist (to the
+	// camera), lines, landing (0..1: touchdown speed), impact (0..1: the bow burying into a wave) }
 	craft( c ) {
 
 		if ( ! this.spray || this.budget <= 0 ) return;
-		const dt = this.dt;
 		const u = c.speed;
-		if ( u < 2 && ! c.landing ) return;
+		const L = c.lines ? c.lines.length : 3.3;
+		const size = Math.min( 2.2, Math.sqrt( L / 3.3 ) );
 		const fwd = _f.set( 0, 0, 1 ).applyQuaternion( c.quat );
 		const side = _s.set( 1, 0, 0 ).applyQuaternion( c.quat );
-		const far = c.dist > 140 ? 0.35 : c.dist > 60 ? 0.7 : 1;
+		// ---- impacts first (they're rare and they matter)
+		if ( c.landing > 0.08 ) this.landing( c, L, size );
+		if ( c.impact > 0.1 && ! c.airborne ) this.waveImpact( c, L, size, fwd, side );
+		if ( u < 2 || c.dist > 260 ) return;
+		const dt = this.dt;
+		const far = c.dist > 140 ? 0.3 : c.dist > 60 ? 0.65 : 1;
 		const def = c.def;
 		const hydro = def.build === 'hydro';
 		const jet = def.propulsion === 'jet';
@@ -66,43 +87,68 @@ export class CraftFX {
 				const up = hydro ? 9 + u * 0.22 : jet ? 2.2 + u * 0.12 : 1.4 + u * 0.08;
 				const back = hydro ? 0.35 : jet ? 0.42 : 0.25;
 				_v.copy( c.vel ).multiplyScalar( 0.35 ).addScaledVector( fwd, - u * back ).add( _u.set( 0, up * thr, 0 ) );
-				const n = ( hydro ? 160 : jet ? 34 : 20 ) * far * thr * Math.min( 1, u / 15 ) * dt * 60;
+				const n = ( hydro ? 140 : jet ? 30 : 18 ) * far * thr * Math.min( 1, u / 15 ) * dt * 60;
 				this._emit( _p, _v, n, hydro ? 0.07 : 0.035, SPRAY.SPRAY, OPT_R );
-				if ( far > 0.5 && ( hydro || u > 12 ) ) this._emit( _p, _v.multiplyScalar( 0.8 ), n * 0.5, hydro ? 0.1 : 0.05, SPRAY.MIST, OPT_M );
+				if ( far > 0.6 && ( hydro || u > 12 ) ) this._emit( _p, _v.multiplyScalar( 0.8 ), n * 0.4, hydro ? 0.1 : 0.05, SPRAY.MIST, OPT_M );
 
 			}
 
 		}
 
-		// ---- chine sheets off both sides, from where the hull meets the water on the plane
-		if ( ! c.airborne && u > 7 && far > 0.5 ) {
+		// ---- chine sheets off both sides, from where the hull meets the water on the plane (sides alternate
+		// frame to frame; only the near craft)
+		if ( ! c.airborne && u > 7 && far > 0.6 ) {
 
-			const L = c.lines ? c.lines.length : 3.3;
 			const z = c.lines ? c.lines.zAt( jet ? 0.45 : 0.4 ) : 0;
-			for ( const sgn of [ 1, - 1 ] ) {
-
-				// alternate sides frame to frame to stay in budget
-				if ( ( Math.floor( this.t * 60 ) + ( sgn > 0 ? 0 : 1 ) ) % 2 ) continue;
-				const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.05 : 0.5;
-				_p.set( sgn * hb, 0.05, z ).applyQuaternion( c.quat ).add( c.pos );
-				_v.copy( c.vel ).multiplyScalar( 0.55 ).addScaledVector( side, sgn * ( 1.5 + u * 0.12 ) ).add( _u.set( 0, 0.8 + u * 0.05, 0 ) );
-				this._emit( _p, _v, ( 8 + u * 0.5 ) * Math.min( 1.5, L / 3.3 ) * dt * 60, 0.025, SPRAY.SHEET, OPT_S );
-
-			}
+			const sgn = Math.floor( this.t * 60 ) % 2 ? 1 : - 1;
+			const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.05 : 0.5;
+			_p.set( sgn * hb, 0.05, z ).applyQuaternion( c.quat ).add( c.pos );
+			_v.copy( c.vel ).multiplyScalar( 0.55 ).addScaledVector( side, sgn * ( 1.5 + u * 0.12 ) ).add( _u.set( 0, 0.8 + u * 0.05, 0 ) );
+			this._emit( _p, _v, ( 8 + u * 0.5 ) * size * dt * 60, 0.025, SPRAY.SHEET, OPT_S );
 
 		}
 
-		// ---- landing burst
-		if ( c.landing > 0.1 ) {
+	}
 
-			const L = c.lines ? c.lines.length : 3.3;
-			for ( const zf of [ 0.15, - 0.25 ] ) {
+	// a hull coming down from a jump: white water thrown out both sides from its middle, a fan of drops,
+	// and (a hard one) mist that drifts
+	landing( c, L, size ) {
 
-				_p.set( 0, 0, zf * L ).applyQuaternion( c.quat ).add( c.pos );
-				_v.copy( c.vel ).multiplyScalar( 0.4 ).add( _u.set( 0, 2.5 + c.landing * 4, 0 ) );
-				this._emit( _p, _v, 70 * c.landing * Math.min( 2, L / 3.3 ), 0.05, SPRAY.SPRAY, OPT_L );
+		const s = c.landing;
+		for ( const zf of [ 0.12, - 0.22 ] ) {
 
-			}
+			_p.set( 0, 0, zf * L ).applyQuaternion( c.quat ).add( c.pos );
+			_v.copy( c.vel ).multiplyScalar( 0.4 ).add( _u.set( 0, 2 + s * 5, 0 ) );
+			this._emit( _p, _v, 60 * s * size, 0.05 * size, SPRAY.SPRAY, OPT_D );
+
+		}
+
+		_p.set( 0, 0, 0 ).applyQuaternion( c.quat ).add( c.pos );
+		_v.copy( c.vel ).multiplyScalar( 0.3 ).add( _u.set( 0, 3 + s * 6, 0 ) );
+		this._emit( _p, _v, 50 * s * size, 0.006, SPRAY.DROPLET, OPT_D );
+		if ( s > 0.45 && c.dist < 120 ) this._emit( _p, _v.multiplyScalar( 0.7 ), 40 * s * size, 0.09 * size, SPRAY.MIST, OPT_M );
+
+	}
+
+	// the bow burying into a crest: a burst off both shoulders, up and out, carried on with the hull's speed
+	waveImpact( c, L, size, fwd, side ) {
+
+		const s = c.impact;
+		const z = c.lines ? c.lines.zAt( 0.7 ) : L * 0.2;
+		for ( const sgn of [ 1, - 1 ] ) {
+
+			const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.08 : 0.5;
+			_p.set( sgn * hb, 0.1, z ).applyQuaternion( c.quat ).add( c.pos );
+			_v.copy( c.vel ).multiplyScalar( 0.6 ).addScaledVector( side, sgn * ( 2 + 4 * s ) ).add( _u.set( 0, 2.5 + 5 * s, 0 ) );
+			this._emit( _p, _v, 45 * s * size, 0.045 * size, SPRAY.SPRAY, OPT_I );
+
+		}
+
+		if ( s > 0.4 && c.dist < 100 ) {
+
+			_p.set( 0, 0.3, z ).applyQuaternion( c.quat ).add( c.pos );
+			_v.copy( c.vel ).multiplyScalar( 0.5 ).addScaledVector( fwd, 1 ).add( _u.set( 0, 4 + 4 * s, 0 ) );
+			this._emit( _p, _v, 30 * s * size, 0.08 * size, SPRAY.MIST, OPT_M );
 
 		}
 

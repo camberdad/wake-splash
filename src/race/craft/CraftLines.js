@@ -53,6 +53,8 @@ export const HULL_DEFAULTS = {
 	pad: 0, // half-width of a flat pad at the keel (bass boats, m)
 	stepT: [], // stepped bottom: stations of the steps
 	stepH: 0.03,
+	sternRound: 0, // stations over which the transom's corners round off in plan (skis: rounded, boats: square)
+	crease: 0, // an outward step moulded along the topsides at mid height (m), breaking up a tall flat side
 	shell: 0.012,
 };
 
@@ -89,7 +91,16 @@ export class CraftLines {
 		if ( t <= p.tMax ) {
 
 			const s = t / p.tMax;
-			return mix( p.transomFrac, 1, Math.sin( s * Math.PI / 2 ) ** 0.8 );
+			let f = mix( p.transomFrac, 1, Math.sin( s * Math.PI / 2 ) ** 0.8 );
+			// rounded transom corners
+			if ( p.sternRound > 0 && t < p.sternRound ) {
+
+				const k = 1 - t / p.sternRound;
+				f *= 0.82 + 0.18 * Math.sqrt( Math.max( 0, 1 - k * k ) );
+
+			}
+
+			return f;
 
 		}
 
@@ -218,7 +229,10 @@ export class CraftLines {
 		const top = [];
 		for ( let i = 0; i <= nTop; i ++ ) {
 
-			this._topsidePoint( t, i / nTop, tmp );
+			const sv = i / nTop;
+			this._topsidePoint( t, sv, tmp );
+			// the moulded crease: the side steps out a little above it (fading toward the bow)
+			if ( p.crease > 0 ) tmp[ 0 ] += p.crease * smooth( 0.5, 0.58, sv ) * ( 1 - smooth( 0.75, 0.95, t ) );
 			top.push( [ tmp[ 0 ], tmp[ 1 ] ] );
 
 		}

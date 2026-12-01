@@ -52,6 +52,15 @@ export class RaceGame {
 		this.course = new CourseView( { scene: app.scene, query: app.query } );
 		this.ai = [];
 		for ( let i = 1; i < this.mats.length; i ++ ) this.ai.push( new AIRacer( { scene: app.scene, query: app.query, material: this.mats[ i ], glass: this.glass, index: i } ) );
+		// every racer gets a water mask: no sea drawn inside its hull (footwells, cockpits) whatever the waves do
+		const sr = app.sceneRenderer, hv = app.boat.asset && app.boat.asset.hullVolume;
+		if ( sr && sr.addHullMask && hv ) for ( const r of this.ai ) {
+
+			sr.addHullMask( hv, r.visual.group );
+			r.mask = sr.hullMasks[ sr.hullMasks.length - 1 ];
+
+		}
+
 		for ( const r of this.ai ) r.onLand = ( r2, s ) => {
 
 			r2._landing = s;
@@ -266,6 +275,16 @@ export class RaceGame {
 			let number;
 			do number = 2 + Math.floor( Math.random() * 97 ); while ( number === st.number );
 			r.setup( { id: vid, upgrades: ups, livery: livs[ i % livs.length ], name: names[ i ], number, skill, asset } );
+			if ( r.mask && asset.hullVolume ) {
+
+				r.mask.mesh.geometry = asset.hullVolume;
+				asset.hullVolume.computeBoundingBox();
+				asset.hullVolume.computeBoundingSphere();
+				r.mask.box = asset.hullVolume.boundingBox.clone().expandByScalar( 0.05 );
+				r.mask.sphere = asset.hullVolume.boundingSphere;
+
+			}
+
 			r.place( grid[ gi ], path );
 			r.finished = false;
 			gi ++;
@@ -480,11 +499,24 @@ export class RaceGame {
 		this.fx.begin( dt );
 		const race = this.race;
 		if ( race && ! this.paused ) this.updateRace( dt, race );
-		// the player's spray (landings, rooster tail)
+		// the player's spray: the bow burying into a crest (the hull's immersion rising fast), landings, the rooster tail
+		const imm = b.immersion || 0;
+		const dImm = ( imm - ( this._imm ?? imm ) ) / Math.max( dt, 1e-3 );
+		this._imm = imm;
+		this._impactT = Math.max( 0, ( this._impactT || 0 ) - dt );
+		let impact = 0;
+		if ( ! b.airborne && this._impactT === 0 && dImm > 2.5 && b.speed > 6 ) {
+
+			impact = Math.min( 1, ( dImm - 2.5 ) / 6 ) * Math.min( 1, b.speed / 14 );
+			this._impactT = 0.3;
+			this.cam.kick( impact * 0.35 );
+
+		}
+
 		this.fx.craft( {
 			pos: b.position, quat: b.quaternion, vel: b.velocity, speed: Math.max( 0, b.forwardSpeed ), def: this.player.def || VEHICLES.sprite,
 			anchors: app.boat.asset ? app.boat.asset.anchors : { rooster: b.model.propeller }, airborne: b.airborne, throttle: Math.max( 0, b.throttle ) * ( b.hold ? 0 : 1 ), dist: 0,
-			lines: b.lines, landing: this._landing || 0,
+			lines: b.lines, landing: this._landing || 0, impact,
 		} );
 		if ( this._landing > 0.3 ) this.cam.kick( this._landing * 0.6 );
 		this._landing = 0;
@@ -499,8 +531,9 @@ export class RaceGame {
 			const d = Math.hypot( r.pos.x - app.camera.position.x, r.pos.z - app.camera.position.z );
 			if ( d > 400 ) continue;
 			_v.set( r.pos.x, r.y, r.pos.z );
-			this.fx.craft( { pos: _v, quat: r.quaternion, vel: r.vel, speed: r.u, def: r.def, anchors: r.asset.anchors, airborne: r.airborne, throttle: Math.max( 0, r.throttle ), dist: d, lines: r.asset.lines, landing: r._landing || 0 } );
+			this.fx.craft( { pos: _v, quat: r.quaternion, vel: r.vel, speed: r.u, def: r.def, anchors: r.asset.anchors, airborne: r.airborne, throttle: Math.max( 0, r.throttle ), dist: d, lines: r.asset.lines, landing: r._landing || 0, impact: r._impact || 0 } );
 			r._landing = 0;
+			r._impact = 0;
 
 		}
 

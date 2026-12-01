@@ -31,6 +31,7 @@ export class AIRacer {
 		this.material = material;
 		this.visual = new CraftVisual( { material, glass, name: 'ai' + index } );
 		this.visual.group.visible = false;
+		this.visual.group.position.set( 0, - 1000, 0 );
 		scene.add( this.visual.group );
 		this.query = query;
 		this.slot = query ? query.allocate( 'ai' + index, 4 ) : - 1;
@@ -83,6 +84,9 @@ export class AIRacer {
 
 		this.active = false;
 		this.visual.group.visible = false;
+		// (parked far below the world: its water mask follows it and must never cut the sea where it was)
+		this.visual.group.position.set( 0, - 1000, 0 );
+		this.visual.group.updateMatrixWorld( true );
 
 	}
 
@@ -166,7 +170,11 @@ export class AIRacer {
 		this.throttle = vWant > u + 0.3 ? 1 : vWant < u - 1.5 ? - 0.2 : Math.max( 0.3, Math.min( 1, ( vWant - u ) * 0.5 + 0.6 ) );
 		if ( ! go ) this.throttle = ctx.countdown ? 0.25 + 0.2 * Math.sin( ctx.time * 6 + this.index ) : 0;
 		const n = Math.max( 0, this.throttle );
-		this.rpm += ( Math.max( 0.12, n ) * ( this.airborne ? 1.1 : 1 ) - this.rpm ) * Math.min( 1, dt * 3 );
+		// rpm as the player's engine: held down by the water (rising with speed), racing to the limiter in the air
+		const loadedRpm = n * ( 0.76 + 0.26 * Math.min( 1, u / Math.max( 1, vTop ) ) );
+		const rpmT = Math.max( 0.12, this.airborne ? n * 1.14 : loadedRpm );
+		this.rpm += ( rpmT - this.rpm ) * Math.min( 1, dt / ( rpmT > this.rpm ? ( this.airborne ? 0.08 : 0.4 ) : 0.25 ) );
+		if ( this.rpm > 1.06 ) this.rpm -= 0.04 + Math.random() * 0.03;
 		// nitrous: the AI fires it on a straight, out of the corner
 		if ( go && this.bottle > 0 && this.skill > 0.3 && Math.abs( path.at( this.s + 60 ).k ) < 0.004 && u > vTop * 0.6 && ctx.time % 7 < dt * 2 ) this.boostT = Math.min( this.bottle, 2.5 );
 		this.boostT = Math.max( 0, ( this.boostT || 0 ) - dt );
@@ -265,6 +273,21 @@ export class AIRacer {
 		}
 
 		const mean = ( this.h[ 0 ] + this.h[ 1 ] + this.h[ 2 ] + this.h[ 3 ] ) / 4;
+		// the bow meeting a crest: the water at the bow rising faster than the hull (for the spray)
+		if ( dt > 0 ) {
+
+			const rise = ( this.h[ 0 ] - ( this._h0 ?? this.h[ 0 ] ) ) / dt - ( this.vy || 0 );
+			this._impactT = Math.max( 0, ( this._impactT || 0 ) - dt );
+			if ( rise > 1.6 && this.u > 6 && ! this.airborne && this._impactT === 0 ) {
+
+				this._impact = Math.min( 1, ( rise - 1.6 ) / 4 ) * Math.min( 1, this.u / 14 );
+				this._impactT = 0.35;
+
+			}
+
+		}
+
+		this._h0 = this.h[ 0 ];
 		const Fn = this.u / Math.sqrt( GRAV * this.length );
 		const rise = 0.12 * Math.min( 1, Math.max( 0, ( Fn - 0.4 ) / 0.8 ) ) * Math.sqrt( this.length / 3 );
 		const target = mean + rise;
@@ -280,7 +303,13 @@ export class AIRacer {
 
 				const k = 60, c = 12;
 				this.vy += ( k * ( target - this.y ) - c * this.vy ) * dt;
-				if ( this.airborne && this.vy < - 2 && this.onLand ) this.onLand( this, Math.min( 1, - this.vy / 7 ) );
+				if ( this.airborne && this.vy < - 2 ) {
+
+					if ( this.onLand ) this.onLand( this, Math.min( 1, - this.vy / 7 ) );
+					this.rpm -= 0.05 + 0.1 * Math.min( 1, - this.vy / 7 );
+
+				}
+
 				this.airborne = false;
 
 			}

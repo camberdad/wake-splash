@@ -42,11 +42,12 @@ function ik( root, target, l1, l2, pole ) {
 }
 
 // a tapered limb segment between two points
-function limb( a, b, r0, r1, sides = 10 ) {
+function limb( a, b, r0, r1, sides = 16 ) {
 
 	const pts = [];
-	for ( let i = 0; i <= 6; i ++ ) pts.push( a.clone().lerp( b, i / 6 ).toArray() );
-	return tube( pts, ( t ) => r0 + ( r1 - r0 ) * t, sides, { capStart: true, capEnd: true } );
+	for ( let i = 0; i <= 8; i ++ ) pts.push( a.clone().lerp( b, i / 8 ).toArray() );
+	// a muscle's taper: fullest a third of the way down, not a cone
+	return tube( pts, ( t ) => ( r0 + ( r1 - r0 ) * t ) * ( 1 + 0.12 * Math.sin( Math.PI * Math.min( 1, t * 1.3 ) ) ), sides, { capStart: true, capEnd: true } );
 
 }
 
@@ -137,8 +138,8 @@ export function buildRider( pose, craft ) {
 
 		const h = hip.clone().add( new Vector3( s * 0.1, - 0.02, 0 ) );
 		const { joint: knee, end } = ik( h, foot, 0.44, 0.45, new Vector3( s * kneePole.x, kneePole.y, kneePole.z ) );
-		Lw( limb( h, knee, 0.082, 0.058 ), SUITO );
-		Lw( limb( knee, end, 0.056, 0.042 ), SUITO );
+		Lw( limb( h, knee, 0.092, 0.064 ), SUITO );
+		Lw( limb( knee, end, 0.062, 0.045 ), SUITO );
 		// knee pad, boot
 		Lw( sphere( 0.06, 12, 8 ).applyMatrix4( mat4( knee.x, knee.y, knee.z, 0, 0, 0, 1, 1, 1 ) ), { color: 0xffffff, rough: 0.6, pattern: PAT.fabric, anim: TINT.secondary } );
 		const toe = end.clone().add( new Vector3( 0, - 0.02, sitting ? 0.12 : 0.13 ) );
@@ -198,8 +199,8 @@ export function buildRider( pose, craft ) {
 		const sh = neck.clone().addScaledVector( up, - 0.07 ).add( new Vector3( s * 0.19, 0, 0 ) );
 		U( sphere( 0.06, 12, 8 ).applyMatrix4( mat4( sh.x, sh.y, sh.z ) ), VEST );
 		const { joint: elbow, end } = ik( sh, grip, 0.3, 0.29, new Vector3( s * elbowPole.x, elbowPole.y, elbowPole.z ) );
-		U( limb( sh, elbow, 0.05, 0.042 ), SUITO );
-		U( limb( elbow, end, 0.041, 0.034 ), SUITO );
+		U( limb( sh, elbow, 0.058, 0.047 ), SUITO );
+		U( limb( elbow, end, 0.046, 0.036 ), SUITO );
 		U( sphere( 0.045, 10, 8 ).applyMatrix4( mat4( end.x, end.y, end.z, 0, 0, 0, 1.1, 0.8, 1.2 ) ), { color: GLOVE, rough: 0.8, pattern: PAT.rubber } );
 
 	}

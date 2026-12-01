@@ -79,7 +79,20 @@ class EngineVoice {
 		this.shaper = ctx.createWaveShaper();
 		this.shaper.curve = curve( kind === 'diesel' ? 3 : 2.2 );
 		this.shaper.connect( this.lp );
-		this.lp.connect( this.gain );
+		// the firing pulses' lope: amplitude modulation at the cam speed (strong at idle, smoothed out under
+		// load), between the filter and the output
+		this.am = ctx.createGain();
+		this.am.gain.value = 1;
+		this.lp.connect( this.am );
+		this.am.connect( this.gain );
+		this.lfo = ctx.createOscillator();
+		this.lfo.type = 'sine';
+		this.lfo.frequency.value = 8;
+		this.lfoDepth = ctx.createGain();
+		this.lfoDepth.gain.value = 0;
+		this.lfo.connect( this.lfoDepth );
+		this.lfoDepth.connect( this.am.gain );
+		this.lfo.start();
 		const osc = ( type, g ) => {
 
 			const o = ctx.createOscillator();
@@ -133,12 +146,70 @@ class EngineVoice {
 
 		}
 
+		// load: a sub-octave under the firing note (the engine working against the water)
+		this.sub = ctx.createOscillator();
+		this.sub.type = 'sine';
+		this.subG = ctx.createGain();
+		this.subG.gain.value = 0;
+		this.sub.connect( this.subG );
+		this.subG.connect( this.gain );
+		this.sub.start();
+		// the hull drumming on the water: low noise, with the speed, the load and the slams
+		this.rum = ctx.createBufferSource();
+		this.rum.buffer = noiseBuffer( ctx );
+		this.rum.loop = true;
+		this.rumLP = ctx.createBiquadFilter();
+		this.rumLP.type = 'lowpass';
+		this.rumLP.frequency.value = 120;
+		this.rumLP.Q.value = 0.7;
+		this.rumG = ctx.createGain();
+		this.rumG.gain.value = 0;
+		this.rum.connect( this.rumLP );
+		this.rumLP.connect( this.rumG );
+		this.rumG.connect( this.gain );
+		this.rum.start( 0, Math.random() * 1.5 );
+		this.wander = 0;
 		this.dead = false;
 
 	}
 
-	// rpm 0..1 (idle .. redline), load 0..1 (throttle), vol 0..1, doppler factor
-	set( rpm, load, vol, doppler = 1 ) {
+	// rpm 0..~1.1 (idle .. rated .. the limiter), load 0..1 (how hard it works), vol 0..1, doppler factor;
+	// opts: limiting (the limiter is cutting), airborne, speed (m/s), slam (0..1, a landing)
+	set( rpm, load, vol, doppler = 1, opts = {} ) {
+
+		if ( this.dead ) return;
+		const { limiting = false, airborne = false, speed = 0, slam = 0 } = opts;
+		// a held throttle is never quite still: the hull rides the chop, the pump slips, the rider feathers it
+		this.wander = this.wander * 0.97 + ( Math.random() - 0.5 ) * 0.12;
+		const t = this.ctx.currentTime;
+		const feather = 1 + 0.008 * this.wander + 0.006 * Math.sin( t * 1.7 + this.pitch * 9 ) * load + ( Math.random() - 0.5 ) * 0.003;
+		rpm *= feather;
+		this._set( rpm, load, vol, doppler );
+		const now = t, k = this.k;
+		const r = this.kind === 'turbine' ? 0 : k.idle + ( k.red - k.idle ) * rpm;
+		// lope: cam speed, deep at idle and off load, nearly gone flat out
+		if ( r > 0 ) this.lfo.frequency.setTargetAtTime( Math.max( 3, r / 120 ), now, 0.05 );
+		this.lfoDepth.gain.setTargetAtTime( this.kind === 'turbine' ? 0.03 : 0.04 + 0.26 * ( 1 - load ) * ( 1 - Math.min( 1, rpm ) * 0.6 ), now, 0.08 );
+		const f0 = this.o1.frequency.value;
+		this.sub.frequency.setTargetAtTime( Math.max( 20, f0 * 0.5 ), now, 0.05 );
+		this.subG.gain.setTargetAtTime( vol * k.vol * ( this.kind === 'turbine' ? 0.06 : 0.22 * k.sub ) * ( 0.15 + 0.85 * load ), now, 0.08 );
+		// the hull: drumming with speed under load, a thump on a slam; quiet in the air
+		this.rumLP.frequency.setTargetAtTime( 80 + Math.min( 30, speed ) * 4, now, 0.1 );
+		this.rumG.gain.setTargetAtTime( vol * ( airborne ? 0.02 : Math.min( 0.6, 0.18 * Math.min( 1, speed / 25 ) * ( 0.4 + load ) + slam * 0.9 ) ), now, slam > 0.1 ? 0.01 : 0.12 );
+		// air in the pump: the rasp opens up and the whine screams
+		this.ng.gain.setTargetAtTime( k.noise * ( airborne ? 1.7 : 1 ) * ( 0.7 + 0.5 * load ), now, 0.04 );
+		if ( this.whg && airborne ) this.whg.gain.setTargetAtTime( k.whine * 1.8, now, 0.04 );
+		// the limiter cutting: the note drops out and the exhaust closes, in stutters
+		if ( limiting ) {
+
+			this.gain.gain.setTargetAtTime( vol * k.vol * 0.35, now, 0.008 );
+			this.lp.frequency.setTargetAtTime( k.lp0 * 1.5, now, 0.01 );
+
+		}
+
+	}
+
+	_set( rpm, load, vol, doppler = 1 ) {
 
 		if ( this.dead ) return;
 		const ctx = this.ctx, k = this.k, now = ctx.currentTime, tc = 0.05;
@@ -197,7 +268,7 @@ class EngineVoice {
 		this.gain.gain.setTargetAtTime( 0, now, 0.1 );
 		setTimeout( () => {
 
-			for ( const o of [ this.o1, this.o2, this.o3, this.noise, this.wh ] ) try {
+			for ( const o of [ this.o1, this.o2, this.o3, this.noise, this.wh, this.lfo, this.sub, this.rum ] ) try {
 
 				if ( o ) o.stop();
 
@@ -261,7 +332,7 @@ export class RaceAudio {
 		if ( ! this.player && this._playerSound ) this.setPlayer( this._playerSound );
 		if ( this.player ) {
 
-			if ( player && active ) this.player.set( Math.min( 1, player.rpm ), Math.abs( player.throttle ), this.volume );
+			if ( player && active ) this.player.set( player.rpm, player.load ?? Math.abs( player.throttle ), this.volume, 1, { limiting: player.limiting, airborne: player.airborne, speed: Math.abs( player.forwardSpeed || 0 ), slam: player.slam || 0 } );
 			else this.player.set( 0, 0, 0 );
 
 		}
@@ -284,7 +355,7 @@ export class RaceAudio {
 			const vr = ( r.vel.x * dx + r.vel.z * dz ) / d - ( ( player && player.velocity ) ? ( player.velocity.x * dx + player.velocity.z * dz ) / d : 0 );
 			const dop = Math.max( 0.8, Math.min( 1.25, 343 / ( 343 + vr ) ) );
 			v.place( r.pos.x, r.y + 0.6, r.pos.z );
-			v.set( Math.min( 1, r.rpm ), Math.max( 0, r.throttle ), active ? this.volume * 0.9 : 0, dop );
+			v.set( r.rpm, r.airborne ? 0.1 : Math.max( 0, r.throttle ) * ( 0.5 + 0.5 * Math.min( 1, r.u / 20 ) ), active ? this.volume * 0.9 : 0, dop, { airborne: r.airborne, speed: r.u, limiting: r.rpm > 1.06 } );
 
 		}
 

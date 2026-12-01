@@ -374,12 +374,7 @@ export class CraftController {
 
 		}
 
-		// engine: spools after the throttle; unloaded (in the air, intake dry) it races
-		const lever = this.driven ? Math.abs( this.throttle ) : 0;
-		const unloaded = this.airborne || this.hold ? 0.25 : 0;
-		const target = Math.max( lever * ( 1 + unloaded ), this.driven ? 0.12 : 0 );
-		const tau = target > this.rpm ? 0.35 : 0.6;
-		this.rpm += ( Math.min( 1.08, target ) - this.rpm ) * ( 1 - Math.exp( - Math.min( dt, 0.1 ) / tau ) );
+		this.updateEngine( Math.min( dt, 0.1 ) );
 
 		const h = 1 / 120;
 		this._acc += Math.min( dt, 0.1 );
@@ -402,6 +397,56 @@ export class CraftController {
 		if ( m.setPropellerRPM ) m.setPropellerRPM( this.rpm * 3000 * Math.sign( this.throttle || 1 ) );
 		this.updateVisual( dt );
 		this.apply();
+
+	}
+
+	// The engine's speed from the physics, not just the throttle lever (rpm: 0 off, ~0.12 idle, 1 the rated
+	// rpm, up to ~1.1 on the limiter):
+	//   loaded    the pump / prop in the water holds the engine down to a speed set by the hull's speed
+	//             (slip): full throttle from a standstill it sits near its stall rpm, and pulls up to the
+	//             rated rpm as the boat comes up to speed
+	//   unloaded  the intake / prop out of the water (airborne, ventilating, or held on the start line): it
+	//             races up in a fraction of a second, hits the limiter and bounces off it (fuel cut)
+	//   landing   back in the water it bogs: the load comes back with the impact
+	// load (0..1): how hard the engine is working, for the sound; limiting: the limiter is cutting.
+	updateEngine( dt ) {
+
+		const lever = this.driven ? Math.abs( this.throttle ) : 0;
+		const idle = this.driven ? 0.12 : 0;
+		// the drive the thrust uses: the throttle, spooled (as tuned); the rpm below is what you hear and see
+		this.spool = ( this.spool || 0 ) + ( Math.max( lever, idle ) - ( this.spool || 0 ) ) * ( 1 - Math.exp( - dt / ( lever > ( this.spool || 0 ) ? 0.35 : 0.5 ) ) );
+		const bite = this.hasWater ? Math.min( 1, Math.max( 0, this.bite ?? 1 ) ) : 1;
+		const inWater = this.airborne || this.hold ? 0 : bite;
+		const u = Math.max( 0, this.forwardSpeed || 0 );
+		const vTop = this.vmaxDesign ? this.vmaxDesign * Math.cbrt( ( this.stats.power / this.stats.stockPower ) * ( this.stats.dragMul || 1 ) ) : 20;
+		const speedK = Math.min( 1, u / Math.max( 1, vTop ) );
+		const loaded = lever * ( 0.76 + 0.26 * speedK ) * ( 1 + 0.03 * this.boost ); // (tops out at 1.02-1.05: under the limiter)
+		const free = lever * 1.14;
+		const target = Math.max( idle, free + ( loaded - free ) * inWater );
+		const rising = target > this.rpm;
+		// unloaded it spins up very fast (a jet's impeller sucking air), loaded it follows the load
+		const tau = rising ? 0.08 + 0.42 * inWater : 0.18 + 0.3 * ( 1 - lever );
+		this.rpm += ( target - this.rpm ) * ( 1 - Math.exp( - dt / tau ) );
+		// the rev limiter: past the rated rpm a fuel cut knocks it back a few percent, again and again
+		this.limitT = Math.max( 0, ( this.limitT || 0 ) - dt );
+		if ( this.rpm > 1.06 && this.limitT === 0 ) {
+
+			this.rpm -= 0.05 + Math.random() * 0.025;
+			this.limitT = 0.055 + Math.random() * 0.03;
+
+		}
+
+		this.limiting = this.limitT > 0.02;
+		// load: the thrust it is making against what it could (and a jolt on landing)
+		const load = this.T0 > 0 ? Math.min( 1, Math.abs( this.thrust ) / ( this.T0 * 0.6 ) ) : 0;
+		this.load = ( this.load || 0 ) + ( Math.max( load * inWater, lever * 0.15 ) - ( this.load || 0 ) ) * ( 1 - Math.exp( - dt / 0.12 ) );
+		if ( this._bog > 0 ) {
+
+			this.rpm -= this._bog;
+			this.load = Math.min( 1, this.load + this._bog * 3 );
+			this._bog = 0;
+
+		}
 
 	}
 
@@ -485,6 +530,8 @@ export class CraftController {
 				// the hull smacks down: speed lost with the impact (more nose-down, more lost)
 				const noseDown = Math.max( 0, - fwd.y );
 				this.velocity.multiplyScalar( 1 - 0.08 * s - 0.25 * s * noseDown );
+				// the engine bogs as the pump / prop bites again
+				this._bog = 0.05 + 0.14 * s;
 				if ( this.onLand ) this.onLand( s, this.airTime );
 				if ( this.onSlam && s > 0.15 ) this.onSlam( s );
 
@@ -534,7 +581,7 @@ export class CraftController {
 		const bite = jet ? clamp( intakeDepth / 0.12 + 0.3, 0, 1 ) : clamp( propDepth / 0.25 + ( def.propulsion === 'surface' ? 0.8 : 0.4 ), 0, 1 );
 		this.bite = bite;
 		const dir = this.driven && ! this.hold ? Math.sign( this.throttle ) : 0;
-		const n = this.rpm * ( this.driven && Math.abs( this.throttle ) > 0.02 ? 1 : 0 );
+		const n = Math.min( 1, this.spool || 0 ) * ( this.driven && Math.abs( this.throttle ) > 0.02 ? 1 : 0 );
 		const boost = 1 + this.boost * ( st.boostMul || 0.35 );
 		const P = st.power * boost * Math.min( 1, n * n * 1.1 );
 		let thrust = 0;

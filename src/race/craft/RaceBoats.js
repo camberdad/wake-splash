@@ -55,9 +55,19 @@ function deckRows( lines, T, profileFn ) {
 }
 
 // a crowned / recessed deck profile: from the rail's inner top edge to the centreline
-function deckProfile( xs, top, gw, floorY, k, crown, nIn = 6 ) {
+function deckProfile( xs, top, gw, floorY, k, crown, nIn = 12 ) {
 
-	const gunwale = [ [ xs - 0.005, top ], [ gw, top ], [ gw - 0.008, mix( top, floorY, 0.5 ) ], [ gw - 0.016 * k, floorY ] ];
+	// flat on top, a rounded roundover into the cockpit side, a fillet onto the sole
+	const r = Math.min( 0.04, Math.max( 0.002, Math.abs( top - floorY ) * 0.4 ), Math.max( 0.002, gw * 0.2 ) );
+	const gunwale = [ [ xs - 0.005, top ] ];
+	for ( let i = 0; i <= 4; i ++ ) {
+
+		const a = i / 4 * Math.PI / 2;
+		gunwale.push( [ gw + r - r * Math.sin( a ), top - r + r * Math.cos( a ) ] );
+
+	}
+
+	gunwale.push( [ gw - 0.008, mix( top - r, floorY, 0.55 ) ], [ gw - 0.016 * k, floorY ] );
 	const inner = [ [ gw - 0.016 * k, floorY ] ];
 	for ( let i = 1; i <= nIn; i ++ ) {
 
@@ -253,7 +263,8 @@ function mergeParts( geos, opts ) {
 // the hull strips of a lines object, painted the usual way
 function addHull( add, lines, { n = 80, rail = { out: 0.03, up: 0.04 }, railMat = { color: 0xc0c4c8, rough: 0.15, metal: 1, pattern: PAT.chrome }, xOff = 0 } = {} ) {
 
-	const { strips, T } = hullRows( lines, { n, nBottom: 12, nTop: 9, rail } );
+	// (the same density as the skis: ~1.5x the stations asked for, 16 points across the bottom, 12 up the sides)
+	const { strips, T } = hullRows( lines, { n: Math.round( n * 1.5 ), nBottom: 16, nTop: 12, rail } );
 	const shift = ( geos ) => xOff ? geos.map( ( g ) => g.translate( xOff, 0, 0 ) ) : geos;
 	add( 'body', shift( stripGeometry( strips.bottom ) ), { color: WHITE, rough: 0.3, pattern: PAT.bottom } );
 	add( 'body', shift( stripGeometry( strips.lip ) ), { color: WHITE, rough: 0.3, pattern: PAT.bottom } );
@@ -268,6 +279,44 @@ function hullOnlyGeo( strips, xOffs = [ 0 ] ) {
 	const k = new GeoKit();
 	for ( const x of xOffs ) for ( const key of [ 'bottom', 'lip', 'topsides' ] ) for ( const g of stripGeometry( strips[ key ] ) ) k.add( 'h', x ? g.translate( x, 0, 0 ) : g, {} );
 	return k.merged( 'h' );
+
+}
+
+// deck hardware: stainless pull-up cleats, chrome exhaust tips through the transom, louvred side vents,
+// grab rails beside a cockpit
+function cleat( add, x, y, z, yaw = 0 ) {
+
+	add( 'body', roundedBox( 0.05, 0.02, 0.07, 0.008, 1 ).applyMatrix4( mat4( x, y + 0.01, z, 0, yaw, 0 ) ), { color: 0xc8ccd0, rough: 0.12, metal: 1, pattern: PAT.chrome } );
+	add( 'body', roundedBox( 0.03, 0.025, 0.2, 0.01, 2 ).applyMatrix4( mat4( x, y + 0.035, z, 0, yaw, 0 ) ), { color: 0xc8ccd0, rough: 0.12, metal: 1, pattern: PAT.chrome } );
+
+}
+
+function exhausts( add, lines, xs, y ) {
+
+	for ( const x of xs ) {
+
+		add( 'body', cylinder( 0.075, 0.075, 0.12, 18, 1, true ).applyMatrix4( mat4( x, y, lines.zAft - 0.04, Math.PI / 2 ) ), { color: 0xd0d4d8, rough: 0.1, metal: 1, pattern: PAT.chrome } );
+		add( 'body', cylinder( 0.06, 0.06, 0.02, 18 ).applyMatrix4( mat4( x, y, lines.zAft - 0.02, Math.PI / 2 ) ), { color: 0x0a0a0a, rough: 0.9 } );
+
+	}
+
+}
+
+function sideVents( add, lines, t, n = 4 ) {
+
+	for ( const s of [ 1, - 1 ] ) for ( let i = 0; i < n; i ++ ) {
+
+		const tt = t + i * 0.012, z = lines.zAt( tt );
+		const x = lines.sheerX( tt ) + 0.002, y = lines.sheerY( tt ) - 0.12;
+		add( 'body', box( 0.012, 0.05, 0.12 ).applyMatrix4( mat4( s * x, y, z, 0, 0, s * 0.15 ) ), { color: 0x0b0b0c, rough: 0.6 } );
+
+	}
+
+}
+
+function grabRail( add, x, y, z0, z1 ) {
+
+	add( 'body', tube( [ [ x, y, z0 ], [ x, y + 0.12, z0 + 0.06 ], [ x, y + 0.12, z1 - 0.06 ], [ x, y, z1 ] ], 0.014, 10 ), { color: 0xc8ccd0, rough: 0.12, metal: 1, pattern: PAT.chrome } );
 
 }
 
@@ -411,6 +460,18 @@ function buildOffshore( def, lines ) {
 		add( 'body', box( 0.28, 0.08, 0.02 ).applyMatrix4( mat4( s * 0.5, sy + 0.02, sz + 0.455 ) ), { color: 0x050505, rough: 0.8 } );
 
 	}
+
+	// hardware: bow and stern cleats, grab rails along the cockpit, exhaust tips, engine-room vents
+	for ( const s of [ 1, - 1 ] ) {
+
+		cleat( add, s * ( lines.sheerX( 0.9 ) - 0.12 ), lines.sheerY( 0.9 ) + 0.06, lines.zAt( 0.9 ) );
+		cleat( add, s * ( lines.sheerX( 0.05 ) - 0.15 ), lines.sheerY( 0.05 ) + 0.04, lines.zAt( 0.05 ) );
+		grabRail( add, s * ( halfW + 0.1 ), lines.sheerY( 0.35 ) + 0.04, zA + 0.3, zB - 0.4 );
+
+	}
+
+	exhausts( add, lines, [ 0.55, 0.85, - 0.55, - 0.85 ], lines.sheerY( 0 ) - 0.32 );
+	sideVents( add, lines, 0.1, 5 );
 
 	// twin sterndrives
 	const ty = lines.sheerY( 0 ) - 0.45, kz = lines.zAft;
@@ -557,6 +618,16 @@ function buildCat( def, lines ) {
 	const wy = sp.sheerY( 0.05 ) + 0.95, wz = sp.zAt( 0.04 );
 	for ( const s of [ 1, - 1 ] ) add( 'body', extrudeProfile( [ [ sp.sheerY( 0.05 ), wz + 0.5 ], [ sp.sheerY( 0.05 ), wz - 0.3 ], [ wy, wz - 0.5 ], [ wy, wz - 0.05 ] ], 0.05 ).map( ( g ) => g.translate( s * 1.15, 0, 0 ) ), { color: WHITE, rough: 0.25, pattern: PAT.hull } );
 	add( 'body', wing( 2.9, 0.62, 0.07 ).map( ( g ) => g.applyMatrix4( mat4( 0, wy + 0.02, wz - 0.25, 0.08 ) ) ), { color: 0x0f1012, rough: 0.3, pattern: PAT.carbon } );
+
+	// hardware: cleats on the sponson bows and quarters, exhaust tips in the transom
+	for ( const s of [ 1, - 1 ] ) {
+
+		cleat( add, s * xc, sp.sheerY( 0.88 ) + 0.03, sp.zAt( 0.88 ) );
+		cleat( add, s * ( xc + 0.25 ), sp.sheerY( 0.06 ) + 0.03, sp.zAt( 0.06 ) );
+
+	}
+
+	exhausts( add, sp, [ 0.35, 0.75, - 0.35, - 0.75 ], sp.sheerY( 0 ) - 0.25 );
 
 	// twin surface drives: a shaft strut out of the transom, the cleaver prop half out of the water, a rudder
 	parts.drives = [];

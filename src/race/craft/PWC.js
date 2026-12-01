@@ -1,4 +1,4 @@
-import { Vector3 } from '../../engine/index.js';
+import { Vector3, TorusGeometry } from '../../engine/index.js';
 import { GeoKit, box, roundedBox, cylinder, sphere, mat4 } from '../../world/boat/GeoKit.js';
 import { superLoft, tube, gridSurface, mirrorX, healCentreline, catmull } from './Loft.js';
 import { hullRows, stripGeometry, transomCap, stations, planNormal } from './HullMesh.js';
@@ -45,19 +45,27 @@ function sitDeck( lines, t, spec ) {
 	let spX = mix( spec.spineW, gw * 0.96, hoodK );
 	spX = Math.min( spX, gw * 0.98 ) * ( 1 - plat );
 	const bowDrop = smooth( spec.hoodPeak, 1.0, t );
-	const hoodTop = mix( spec.consoleY, ys + 0.1, Math.pow( bowDrop, 0.9 ) );
+	// (the hood rakes down to the bow: sleek, not bulbous)
+	const hoodTop = mix( spec.consoleY, ys + 0.1, Math.pow( bowDrop, 0.75 ) );
 	let spY = mix( spec.spineY, hoodTop - 0.08 * ( 1 - bowDrop ), hoodK );
 	spY = mix( spY, floorY + 0.005, plat );
 	const crownY = mix( spY + 0.02, hoodTop, hoodK );
 	const fwInner = Math.min( gw - 0.02, spX + 0.03 * ( 1 - plat ) );
 	const fwOuter = Math.max( fwInner, gw - 0.035 * fw );
 
-	const gunwale = [
-		[ xs - 0.005, top ],
-		[ gw, top ],
-		[ gw - 0.006, mix( top, floorY, 0.55 ) ],
-		[ fwOuter, floorY ],
-	];
+	// the gunwale: flat on top, a rounded roundover into the footwell wall, a fillet onto the mat
+	const r = Math.min( 0.028, Math.max( 0.002, ( top - floorY ) * 0.45 ), Math.max( 0.002, gw * 0.3 ) );
+	// (the top rises a little inboard: a sculpted lip, not a flat shelf)
+	const lip = 0.018 * Math.min( 1, xs / 0.3 );
+	const gunwale = [ [ xs - 0.005, top ] ];
+	for ( let i = 0; i <= 4; i ++ ) {
+
+		const a = i / 4 * Math.PI / 2;
+		gunwale.push( [ gw + r - r * Math.sin( a ), top + lip - r + r * Math.cos( a ) ] );
+
+	}
+
+	gunwale.push( [ gw - 0.006, mix( top - r, floorY, 0.6 ) ], [ fwOuter + 0.004 * fw, floorY + 0.006 * fw ], [ fwOuter, floorY ] );
 	const floor = [
 		[ fwOuter, floorY ],
 		[ mix( fwOuter, fwInner, 0.5 ), floorY ],
@@ -65,15 +73,16 @@ function sitDeck( lines, t, spec ) {
 	];
 	const spine = [ [ fwInner, floorY ] ];
 	// spine wall up to the shoulder, then a rounded crown to the centreline (superellipse quarter)
-	const n = 9;
+	const n = 16;
 	for ( let i = 0; i <= n; i ++ ) {
 
 		const th = i / n * Math.PI / 2;
 		const c = Math.cos( th ), s = Math.sin( th );
-		// (a boxy spine; the hood flat-topped with crisp shoulders, as moulded hoods are)
-		const e = 2 / mix( 3.2, 3.8, hoodK );
+		// a firm spine under the seat; the hood a smooth moulded dome with a raised ridge down its middle
+		const e = 2 / mix( 3.0, 2.5, hoodK );
 		const x = spX * Math.sign( c ) * Math.pow( Math.abs( c ), e );
-		const y = floorY + ( crownY - floorY ) * Math.pow( Math.abs( s ), e );
+		let y = floorY + ( crownY - floorY ) * Math.pow( Math.abs( s ), e );
+		y += 0.022 * hoodK * ( 1 - 0.6 * bowDrop ) * Math.exp( - ( ( x / 0.07 ) ** 2 ) );
 		spine.push( [ x, y ] );
 
 	}
@@ -121,10 +130,10 @@ export function buildPWC( def, lines ) {
 
 	const spec = {
 		standUp: !! def.standUp,
-		railUp: 0.05, gunwaleW: def.standUp ? 0.05 : 0.07, floorDrop: def.standUp ? - 0.02 : - 0.03,
+		railUp: 0.04, gunwaleW: def.standUp ? 0.05 : 0.07, floorDrop: def.standUp ? - 0.02 : - 0.03,
 		fw0: 0.1, fw1: 0.6, spine0: 0.08, spineW: 0.17, spineY: lines.sheerY( 0.35 ) + 0.2,
 		hood0: def.standUp ? 0.6 : 0.5, hood1: def.standUp ? 0.72 : 0.66, hoodPeak: def.standUp ? 0.68 : 0.64,
-		consoleY: lines.sheerY( 0.6 ) + ( def.standUp ? 0.22 : 0.5 ),
+		consoleY: lines.sheerY( 0.6 ) + ( def.standUp ? 0.22 : 0.44 ),
 		...( def.deck || {} ),
 	};
 	const kit = new GeoKit();
@@ -135,8 +144,8 @@ export function buildPWC( def, lines ) {
 	};
 
 	// ---- hull
-	const N = 70;
-	const { strips, T } = hullRows( lines, { n: N, nBottom: 10, nTop: 8, rail: { out: 0.028, up: spec.railUp } } );
+	const N = 110;
+	const { strips, T } = hullRows( lines, { n: N, nBottom: 14, nTop: 12, rail: { out: 0.022, up: spec.railUp } } );
 	const HULL = { color: WHITE, rough: 0.3, pattern: PAT.hull };
 	add( 'body', stripGeometry( strips.bottom ), { color: WHITE, rough: 0.35, pattern: PAT.bottom } );
 	add( 'body', stripGeometry( strips.lip ), { color: WHITE, rough: 0.35, pattern: PAT.bottom } );
@@ -170,8 +179,13 @@ export function buildPWC( def, lines ) {
 	// ---- underneath: ride plate, intake grate, sponsons, keel guard
 	const kz = ( t ) => lines.zAt( t );
 	const keelAft = lines.keelY( 0.05 );
-	add( 'body', box( 0.32, 0.015, 0.42 ).applyMatrix4( mat4( 0, keelAft - 0.012, lines.zAft + 0.2 ) ), { color: 0xb8bcc0, rough: 0.35, metal: 1, pattern: PAT.alu } );
-	add( 'body', box( 0.2, 0.01, 0.55 ).applyMatrix4( mat4( 0, lines.keelY( 0.25 ) - 0.005, kz( 0.25 ) ) ), { color: 0x0a0a0a, rough: 0.6, metal: 0.6 } );
+	// the ride plate: brushed aluminium, rounded corners, a row of countersunk bolts each side
+	add( 'body', roundedBox( 0.32, 0.012, 0.42, 0.005, 1 ).applyMatrix4( mat4( 0, keelAft - 0.012, lines.zAft + 0.2 ) ), { color: 0xb8bcc0, rough: 0.3, metal: 1, pattern: PAT.alu } );
+	for ( const s of [ 1, - 1 ] ) for ( let i = 0; i < 4; i ++ ) add( 'body', cylinder( 0.009, 0.009, 0.004, 8 ).applyMatrix4( mat4( s * 0.13, keelAft - 0.019, lines.zAft + 0.04 + i * 0.11 ) ), { color: 0x5a5e62, rough: 0.25, metal: 1, pattern: PAT.chrome } );
+	// the intake: a dark recess under the hull with a grate of stainless bars across it
+	const iy = lines.keelY( 0.25 ), iz = kz( 0.25 );
+	add( 'body', roundedBox( 0.22, 0.012, 0.56, 0.006, 1 ).applyMatrix4( mat4( 0, iy - 0.002, iz ) ), { color: 0x050506, rough: 0.8 } );
+	for ( let i = 0; i < 7; i ++ ) add( 'body', box( 0.012, 0.014, 0.5 ).applyMatrix4( mat4( - 0.084 + i * 0.028, iy - 0.009, iz ) ), { color: 0x8f9499, rough: 0.25, metal: 1, pattern: PAT.chrome } );
 	for ( const s of [ 1, - 1 ] ) {
 
 		const t = 0.09;
@@ -186,11 +200,16 @@ export function buildPWC( def, lines ) {
 	const pumpY = keelAft + 0.13;
 	add( 'body', cylinder( 0.085, 0.1, 0.18, 18 ).applyMatrix4( mat4( 0, pumpY, lines.zAft - 0.05, Math.PI / 2 ) ), { color: 0x3a3d40, rough: 0.35, metal: 1, pattern: PAT.alu } );
 	const nozzle = new GeoKit();
-	nozzle.add( 'p', cylinder( 0.075, 0.065, 0.16, 18, 1, true ).applyMatrix4( mat4( 0, 0, - 0.08, Math.PI / 2 ) ), { color: 0x9ea3a8, rough: 0.2, metal: 1, pattern: PAT.chrome } );
-	// reverse bucket: a curved scoop over the nozzle
-	const bucket = roundedBox( 0.24, 0.17, 0.08, 0.03, 2 ).applyMatrix4( mat4( 0, 0.05, - 0.21 ) );
-	nozzle.add( 'p', bucket, { color: BLACK, rough: 0.5 } );
-	for ( const s of [ 1, - 1 ] ) nozzle.add( 'p', box( 0.012, 0.05, 0.22 ).applyMatrix4( mat4( s * 0.11, 0.05, - 0.11 ) ), { color: BLACK, rough: 0.5 } );
+	// the steering nozzle: a tapered stainless cone with machined rings, its pivot ears and the steering arm
+	nozzle.add( 'p', cylinder( 0.072, 0.058, 0.17, 24, 1, true ).applyMatrix4( mat4( 0, 0, - 0.085, Math.PI / 2 ) ), { color: 0xa9aeb3, rough: 0.15, metal: 1, pattern: PAT.chrome } );
+	for ( const zr of [ - 0.03, - 0.16 ] ) nozzle.add( 'p', new TorusGeometry( zr < - 0.1 ? 0.06 : 0.072, 0.006, 6, 24 ).applyMatrix4( mat4( 0, 0, zr ) ), { color: 0x6d7276, rough: 0.2, metal: 1, pattern: PAT.chrome } );
+	for ( const s of [ 1, - 1 ] ) nozzle.add( 'p', roundedBox( 0.03, 0.04, 0.05, 0.01, 1 ).applyMatrix4( mat4( s * 0.075, 0, - 0.04 ) ), { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
+	nozzle.add( 'p', box( 0.015, 0.015, 0.1 ).applyMatrix4( mat4( 0.06, 0.06, - 0.02, 0.6 ) ), { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
+	// the reverse bucket: a curved scoop hung over the nozzle on two arms
+	const [ scoop ] = superLoft( ( u ) => ( { z: - 0.17 - u * 0.09, cx: 0, cy: 0.02 - u * 0.03, a: 0.11, b: 0.085, n: 2.2 } ), { rows: 6, cols: 14, half: true, th0: 0, th1: Math.PI / 2 } );
+	nozzle.add( 'p', scoop, { color: BLACK, rough: 0.45 } );
+	nozzle.add( 'p', mirrorX( scoop ), { color: BLACK, rough: 0.45 } );
+	for ( const s of [ 1, - 1 ] ) nozzle.add( 'p', box( 0.01, 0.035, 0.2 ).applyMatrix4( mat4( s * 0.1, 0.035, - 0.1, 0.12 ) ), { color: BLACK, rough: 0.5 } );
 
 	// re-boarding step and stern eyes
 	add( 'body', box( 0.24, 0.02, 0.1 ).applyMatrix4( mat4( 0, lines.sheerY( 0 ) - 0.12, lines.zAft - 0.07 ) ), { color: BLACK, rough: 0.6, pattern: PAT.rubber } );
@@ -295,14 +314,21 @@ export function buildPWC( def, lines ) {
 		const w = def.barW || 0.78;
 		const barY = 0.14, barZ = - 0.06;
 		const bar = catmull( [ [ - w / 2, barY + 0.03, barZ - 0.04 ], [ - w * 0.3, barY, barZ ], [ 0, barY - 0.01, barZ + 0.01 ], [ w * 0.3, barY, barZ ], [ w / 2, barY + 0.03, barZ - 0.04 ] ], 20 );
-		for ( const g of tube( bar, 0.014, 8 ) ) bars.add( 'p', g, { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
-		bars.add( 'p', cylinder( 0.03, 0.04, 0.14, 12 ).applyMatrix4( mat4( 0, 0.06, - 0.02 ) ), { color: BLACK, rough: 0.5 } );
-		bars.add( 'p', roundedBox( 0.18, 0.05, 0.07, 0.02, 2 ).applyMatrix4( mat4( 0, barY + 0.01, barZ + 0.01 ) ), { color: WHITE, rough: 0.4, pattern: PAT.vinyl, anim: TINT.accent } );
+		for ( const g of tube( bar, 0.0145, 12 ) ) bars.add( 'p', g, { color: 0x2b2d30, rough: 0.25, metal: 1, pattern: PAT.alu } );
+		// the steering post and its shroud, the riser clamp, the bar pad
+		bars.add( 'p', cylinder( 0.028, 0.042, 0.14, 16 ).applyMatrix4( mat4( 0, 0.06, - 0.02 ) ), { color: BLACK, rough: 0.45 } );
+		bars.add( 'p', roundedBox( 0.09, 0.04, 0.05, 0.012, 2 ).applyMatrix4( mat4( 0, barY - 0.012, barZ ) ), { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
+		bars.add( 'p', roundedBox( 0.2, 0.045, 0.06, 0.02, 3 ).applyMatrix4( mat4( 0, barY + 0.022, barZ + 0.012 ) ), { color: WHITE, rough: 0.4, pattern: PAT.vinyl, anim: TINT.accent } );
 		for ( const s of [ 1, - 1 ] ) {
 
-			bars.add( 'p', cylinder( 0.022, 0.022, 0.13, 12 ).applyMatrix4( mat4( s * ( w / 2 - 0.08 ), barY + 0.022, barZ - 0.022, 0, 0, Math.PI / 2 ) ), { color: BLACK, rough: 0.8, pattern: PAT.rubber } );
-			// throttle / brake levers
-			bars.add( 'p', box( 0.012, 0.012, 0.11 ).applyMatrix4( mat4( s * ( w / 2 - 0.1 ), barY + 0.02, barZ + 0.06, 0.2 ) ), { color: 0x2b2d30, rough: 0.3, metal: 1 } );
+			const gx = s * ( w / 2 - 0.075 );
+			// a ribbed rubber grip with a flanged inner end and a bar-end weight
+			for ( let i = 0; i < 6; i ++ ) bars.add( 'p', cylinder( 0.0225, 0.0225, 0.019, 14 ).applyMatrix4( mat4( gx - s * 0.05 + s * i * 0.02, barY + 0.022, barZ - 0.022, 0, 0, Math.PI / 2 ) ), { color: 0x1a1b1d, rough: 0.85, pattern: PAT.rubber } );
+			bars.add( 'p', cylinder( 0.03, 0.03, 0.008, 14 ).applyMatrix4( mat4( gx - s * 0.066, barY + 0.022, barZ - 0.022, 0, 0, Math.PI / 2 ) ), { color: 0x1a1b1d, rough: 0.7, pattern: PAT.rubber } );
+			bars.add( 'p', cylinder( 0.018, 0.02, 0.025, 12 ).applyMatrix4( mat4( gx + s * 0.075, barY + 0.025, barZ - 0.028, 0, 0, Math.PI / 2 ) ), { color: 0xb0b4b8, rough: 0.15, metal: 1, pattern: PAT.chrome } );
+			// switch pod; the throttle trigger (right) and brake lever (left) under the grip
+			bars.add( 'p', roundedBox( 0.045, 0.035, 0.04, 0.01, 2 ).applyMatrix4( mat4( gx - s * 0.085, barY + 0.03, barZ - 0.01 ) ), { color: 0x141516, rough: 0.5 } );
+			bars.add( 'p', roundedBox( 0.07, 0.014, 0.016, 0.006, 1 ).applyMatrix4( mat4( gx, barY + 0.008, barZ + 0.018, 0.35 ) ), { color: 0x2b2d30, rough: 0.3, metal: 1, pattern: PAT.alu } );
 
 		}
 
