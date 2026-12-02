@@ -36,18 +36,23 @@ pushing water: stay on the throttle through a turn.
 
 ## The game
 
-- **Career:** 19 events in six classes (Rec Ski, Pro Ski, Sport Boat, Offshore, Unlimited, Classic). Pay the
-  entry, race a field of AI rivals, take home the prize. Finishing well earns reputation, which unlocks the
-  harder events. Pass between every pair of buoys (red to your left, yellow to your right): a missed gate
-  costs three seconds.
-- **Courses** (`src/race/Tracks.js`): Harbour Bay Sprint, Twin Points, West Cliffs Slalom, Blue Water Oval,
-  the 4.8 km Island Grand Prix and the Harbour Drag Strip, each with its own sea state and time of day.
+- **Career:** 45 events in six classes (Rec Ski, Pro Ski, Sport Boat, Offshore, Unlimited, Classic). Pay the
+  entry, race, take home the prize. Finishing well earns reputation, which unlocks the harder events and moves
+  you up the ranks: Rookie, Amateur, Club Racer, Semi-Pro, Pro, Elite, Champion, Legend. Pass between every
+  pair of buoys (red to your left, yellow to your right): a missed gate costs three seconds.
+- **Race formats:** circuit races, point-to-point sprints, drag races, time trials against gold / silver /
+  bronze times, elimination (last place out every lap) and one-on-one duels against a named rival. Many
+  events run a course in reverse, in a different sea state or at a different time of day.
+- **Courses** (`src/race/Tracks.js`): 13 layouts round the island, from the tight Harbour Hairpins to the
+  4.8 km Island Grand Prix, three open-water sprints and the Harbour Drag Strip.
 - **Dealership:** 11 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane. Preview any craft in the
   water and take it for a free test ride before you buy.
 - **Garage:** five upgrade lines per craft (engine, propulsion, hull & handling, steering, nitrous), and a
   paint shop (four colours, six graphics styles, gloss / metal flake / satin, your race number).
 - **Free ride:** take any craft you own anywhere on the water.
-- The career is saved in the browser (localStorage).
+- **Career stats:** a skill rating (it rises when you beat strong fields), results by class, lap records and
+  recent races. The career saves in the browser after every race, with a backup copy; Settings can copy
+  it as a save code to carry it to another browser or device.
 
 ### The craft
 

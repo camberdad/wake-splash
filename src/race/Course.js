@@ -110,13 +110,16 @@ function ovalPoints( { cx, cz, half, r } ) {
 
 export class CoursePath {
 
-	constructor( track, terrain = null ) {
+	// opts.reverse: the same course run the other way round (the control points in reverse order)
+	constructor( track, terrain = null, opts = {} ) {
 
 		this.track = track;
 		this.loop = track.loop !== false;
+		this.reverse = !! opts.reverse;
 		let P = track.points;
 		if ( track.oval ) P = ovalPoints( track.oval );
 		if ( track.coast ) P = track.coastPoints || ( terrain ? coastLoop( terrain, { ...track.coast, minDepth: track.minDepth } ) : track.points );
+		if ( this.reverse ) P = P.slice().reverse();
 		this.control = P;
 		const dense = catmullCentripetal( P, this.loop, track.oval ? 10 : 30 );
 		// resample at even spacing

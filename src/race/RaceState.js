@@ -1,10 +1,16 @@
 import { VEHICLES } from './Vehicles.js';
 import { UPGRADES, defaultUpgrades, upgradeCost } from './Upgrades.js';
+import { rankFor, CLASS_REP } from './Events.js';
 
 // The career save: money, the garage (each craft's own upgrades and paint), the craft in use, event
-// results and lap records. Kept in localStorage (it never leaves the browser).
+// results, lap records, your rank (reputation), your racing rating, stats by class and your recent races.
+// Kept in localStorage (it never leaves the browser), written after every change, with the previous
+// save kept as a backup (a damaged save falls back to it). exportCode() / importCode() move a career to
+// another browser or device.
 
 const KEY = 'wakesplash.save.v1';
+const BACKUP = KEY + '.bak';
+export const START_RATING = 1000;
 export const START_MONEY = 4000;
 export const START_CRAFT = 'sprite';
 
@@ -47,8 +53,20 @@ export class RaceState {
 		this.rep = 0;
 		this.events = {};
 		this.records = {};
-		this.stats = { races: 0, wins: 0, podiums: 0, earned: 0, distance: 0 };
+		this.stats = { races: 0, wins: 0, podiums: 0, earned: 0, distance: 0, medals: 0 };
+		this.byClass = {};
+		this.history = [];
+		this.rating = START_RATING;
+		this.peakRating = START_RATING;
 		this.settings = { units: 'mph', camera: 'chase', difficulty: 'normal' };
+		this.created = Date.now();
+		this.lastSaved = 0;
+
+	}
+
+	get rank() {
+
+		return rankFor( this.rep );
 
 	}
 
@@ -71,32 +89,21 @@ export class RaceState {
 
 		const s = storage();
 		if ( ! s ) return this;
-		try {
+		for ( const key of [ KEY, BACKUP ] ) {
 
-			const d = JSON.parse( s.getItem( KEY ) || 'null' );
-			if ( ! d ) return this;
-			this.money = Number.isFinite( d.money ) ? d.money : START_MONEY;
-			this.garage = {};
-			for ( const [ id, g ] of Object.entries( d.garage || {} ) ) {
+			try {
 
-				if ( ! VEHICLES[ id ] ) continue;
-				this.garage[ id ] = { upgrades: { ...defaultUpgrades(), ...( g.upgrades || {} ) }, livery: { ...defaultLivery( id ), ...( g.livery || {} ) } };
+				const d = JSON.parse( s.getItem( key ) || 'null' );
+				if ( ! d ) continue;
+				this.fromJSON( d );
+				if ( key === BACKUP ) console.warn( 'the save was damaged: restored the backup' );
+				return this;
+
+			} catch ( e ) {
+
+				console.warn( 'save unreadable (' + key + ')', e );
 
 			}
-
-			if ( ! Object.keys( this.garage ).length ) this.garage[ START_CRAFT ] = { upgrades: defaultUpgrades(), livery: defaultLivery( START_CRAFT ) };
-			this.selected = this.garage[ d.selected ] ? d.selected : Object.keys( this.garage )[ 0 ];
-			this.name = d.name || '';
-			this.number = d.number || 7;
-			this.rep = d.rep || 0;
-			this.events = d.events || {};
-			this.records = d.records || {};
-			this.stats = { ...this.stats, ...( d.stats || {} ) };
-			this.settings = { ...this.settings, ...( d.settings || {} ) };
-
-		} catch ( e ) {
-
-			console.warn( 'save unreadable; starting fresh', e );
 
 		}
 
@@ -104,20 +111,92 @@ export class RaceState {
 
 	}
 
+	fromJSON( d ) {
+
+		this.reset();
+		this.money = Number.isFinite( d.money ) ? d.money : START_MONEY;
+		this.garage = {};
+		for ( const [ id, g ] of Object.entries( d.garage || {} ) ) {
+
+			if ( ! VEHICLES[ id ] ) continue;
+			this.garage[ id ] = { upgrades: { ...defaultUpgrades(), ...( g.upgrades || {} ) }, livery: { ...defaultLivery( id ), ...( g.livery || {} ) } };
+
+		}
+
+		if ( ! Object.keys( this.garage ).length ) this.garage[ START_CRAFT ] = { upgrades: defaultUpgrades(), livery: defaultLivery( START_CRAFT ) };
+		this.selected = this.garage[ d.selected ] ? d.selected : Object.keys( this.garage )[ 0 ];
+		this.name = d.name || '';
+		this.number = d.number || 7;
+		this.rep = d.rep || 0;
+		this.events = d.events || {};
+		this.records = d.records || {};
+		this.stats = { ...this.stats, ...( d.stats || {} ) };
+		this.byClass = d.byClass || {};
+		this.history = Array.isArray( d.history ) ? d.history.slice( 0, 30 ) : [];
+		this.rating = Number.isFinite( d.rating ) ? d.rating : START_RATING;
+		this.peakRating = Math.max( this.rating, d.peakRating || 0 );
+		this.settings = { ...this.settings, ...( d.settings || {} ) };
+		this.created = d.created || Date.now();
+		this.lastSaved = d.lastSaved || 0;
+		return this;
+
+	}
+
+	toJSON() {
+
+		return {
+			v: 2, money: this.money, garage: this.garage, selected: this.selected, name: this.name, number: this.number,
+			rep: this.rep, events: this.events, records: this.records, stats: this.stats, byClass: this.byClass,
+			history: this.history, rating: this.rating, peakRating: this.peakRating, settings: this.settings,
+			created: this.created, lastSaved: this.lastSaved,
+		};
+
+	}
+
 	save() {
 
 		const s = storage();
-		if ( ! s ) return;
-		try {
+		this.lastSaved = Date.now();
+		if ( s ) try {
 
-			s.setItem( KEY, JSON.stringify( {
-				money: this.money, garage: this.garage, selected: this.selected, name: this.name, number: this.number,
-				rep: this.rep, events: this.events, records: this.records, stats: this.stats, settings: this.settings,
-			} ) );
+			// written twice: if one copy is ever damaged (a crash mid-write, a browser cleanup), the other loads
+			const json = JSON.stringify( this.toJSON() );
+			s.setItem( KEY, json );
+			s.setItem( BACKUP, json );
 
 		} catch ( e ) { /* full or blocked: play on */ }
 
 		for ( const f of this._listeners ) f( this );
+
+	}
+
+	// a career as a code you can paste into another browser (Settings: back up / restore)
+	exportCode() {
+
+		const bytes = new TextEncoder().encode( JSON.stringify( this.toJSON() ) );
+		let bin = '';
+		for ( const b of bytes ) bin += String.fromCharCode( b );
+		return 'WS1.' + btoa( bin );
+
+	}
+
+	importCode( code ) {
+
+		const c = String( code || '' ).trim().replace( /\s+/g, '' );
+		if ( ! c.startsWith( 'WS1.' ) ) throw new Error( 'That is not a Wake Splash save code' );
+		let d = null;
+		try {
+
+			const bin = atob( c.slice( 4 ) );
+			const bytes = Uint8Array.from( bin, ( ch ) => ch.charCodeAt( 0 ) );
+			d = JSON.parse( new TextDecoder().decode( bytes ) );
+
+		} catch ( e ) { /* reported below */ }
+
+		if ( ! d || typeof d !== 'object' || ! d.garage ) throw new Error( 'The save code is damaged (copy all of it)' );
+		this.fromJSON( d );
+		this.save();
+		return this;
 
 	}
 
@@ -213,24 +292,56 @@ export class RaceState {
 
 	}
 
-	// a finished race: prize money, reputation, the event's best result, lap records
-	recordResult( { eventId, place, prize, time, bestLap, trackKey, field } ) {
+	// a finished race: prize money, reputation (your rank), your rating, the event's best result, lap
+	// records, stats by class, the recent races. opponents: the AI's skills (0..1), for the rating
+	recordResult( { eventId, eventName, place, prize, time, bestLap, trackKey, field, cls = 'pwc-rec', format = 'circuit', medal = 0, opponents = [], craft = '' } ) {
 
+		const rankBefore = rankFor( this.rep ).index;
 		this.money += prize;
 		this.stats.earned += prize;
 		this.stats.races ++;
-		if ( place === 1 ) this.stats.wins ++;
-		if ( place <= 3 ) this.stats.podiums ++;
-		this.rep += Math.max( 0, ( field || 6 ) + 1 - place ) * 10;
-		if ( eventId ) {
+		const trial = format === 'timetrial';
+		const win = trial ? medal === 1 : place === 1;
+		// a podium is a top three that beat someone (last of two in a duel is not one)
+		const podium = trial ? medal > 0 : place <= 3 && ( place === 1 || place < ( field || 99 ) );
+		if ( win ) this.stats.wins ++;
+		if ( podium ) this.stats.podiums ++;
+		if ( trial && medal ) this.stats.medals = ( this.stats.medals || 0 ) + 1;
+		// reputation: how many you beat (a medal in a time trial), more in the big classes, a bonus for a
+		// first win of an event
+		const e = eventId ? ( this.events[ eventId ] || ( this.events[ eventId ] = { best: 99, wins: 0, bestTime: null, medal: 0 } ) ) : null;
+		const firstWin = !! ( e && win && ! e.wins );
+		let base = trial ? ( [ 0, 40, 25, 14 ][ medal ] || 4 ) : Math.max( 0, ( field || 6 ) + 1 - place ) * 8 + ( place === 1 ? 20 : 0 );
+		if ( firstWin ) base += 30;
+		const repGain = Math.round( base * ( CLASS_REP[ cls ] || 1 ) );
+		this.rep += repGain;
+		// rating: an Elo-style score against the field you raced (the AI rated by their skill)
+		let ratingDelta = 0;
+		if ( ! trial && opponents.length ) {
 
-			const e = this.events[ eventId ] || ( this.events[ eventId ] = { best: 99, wins: 0, bestTime: null } );
-			e.best = Math.min( e.best, place );
-			if ( place === 1 ) e.wins ++;
+			let expected = 0;
+			for ( const sk of opponents ) expected += 1 / ( 1 + Math.pow( 10, ( ( 700 + sk * 900 ) - this.rating ) / 400 ) );
+			const beaten = Math.max( 0, opponents.length + 1 - place );
+			ratingDelta = Math.round( 32 * ( beaten - expected ) / Math.sqrt( opponents.length ) );
+			this.rating = Math.max( 100, this.rating + ratingDelta );
+			this.peakRating = Math.max( this.peakRating, this.rating );
+
+		}
+
+		if ( e ) {
+
+			if ( ! trial ) e.best = Math.min( e.best, place );
+			if ( trial && medal ) e.medal = e.medal ? Math.min( e.medal, medal ) : medal;
+			if ( win ) e.wins ++;
 			if ( Number.isFinite( time ) && ( ! e.bestTime || time < e.bestTime ) ) e.bestTime = time;
 
 		}
 
+		const c = this.byClass[ cls ] || ( this.byClass[ cls ] = { races: 0, wins: 0, podiums: 0, earned: 0 } );
+		c.races ++;
+		if ( win ) c.wins ++;
+		if ( podium ) c.podiums ++;
+		c.earned += prize;
 		let lapRecord = false;
 		if ( trackKey && Number.isFinite( bestLap ) && ( ! this.records[ trackKey ] || bestLap < this.records[ trackKey ] ) ) {
 
@@ -239,8 +350,11 @@ export class RaceState {
 
 		}
 
+		this.history.unshift( { t: Date.now(), event: eventName || eventId, place, medal, field, prize, craft, rating: this.rating, repGain } );
+		this.history.length = Math.min( this.history.length, 30 );
 		this.save();
-		return { lapRecord };
+		const rankAfter = rankFor( this.rep ).index;
+		return { lapRecord, repGain, ratingDelta, rankUp: rankAfter > rankBefore ? rankFor( this.rep ) : null, firstWin };
 
 	}
 

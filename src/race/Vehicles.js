@@ -37,7 +37,7 @@ export const VEHICLES = {
 	fury: {
 		name: 'Fury SX-R 160', maker: 'Kestrel', class: 'pwc-pro', type: 'standup', build: 'standup', standUp: true, price: 16500,
 		blurb: 'A stand-up race ski. Light, twitchy and brutally agile: you ride it with your whole body.',
-		mass: 290, hp: 160, topSpeed: 62, launch: 0.85, propulsion: 'jet', steer: 0.5, grip: 1.25, lean: 30, stability: 0.8, turn: { g: 1.5, r: 2.1 },
+		mass: 290, hp: 160, topSpeed: 62, launch: 0.85, propulsion: 'jet', steer: 0.5, grip: 1.25, lean: 30, stability: 1.6, comY: 0.1, turn: { g: 1.5, r: 2.1 },
 		hull: { L: 2.62, B: 0.78, tMax: 0.38, transomFrac: 0.92, sheerY0: 0.30, sheerYm: 0.32, sheerY1: 0.52, keelY: - 0.22, deadrise0: 20, deadrise1: 36, stemY: 0.32, chineFrac0: 0.76, bowPow: 2.4, flare: 2.4, sternRound: 0.06, crease: 0.016, chineLip: 0.02 },
 		livery: { a: 0x15171a, b: 0x9dff2e, c: 0xf5f5f5, d: 0x15171a, style: 2, gloss: 1 },
 		sound: { kind: 'pwc', pitch: 1.2, cyl: 2 }, seats: 1,

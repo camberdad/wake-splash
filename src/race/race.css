@@ -40,9 +40,11 @@ body:not(.ws-adv) .tw-rail { display: none !important; }
 .ws-k { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--ws-dim); }
 .ws-pos-rows b { font: 600 15px 'JetBrains Mono', ui-monospace, monospace; }
 .ws-pen b { color: var(--ws-hot); }
+.ws-pos-rows div[hidden], .ws-board[hidden] { display: none; }
 
 .ws-board { position: absolute; left: 18px; top: 200px; width: 250px; }
 .ws-row { position: absolute; left: 0; right: 0; height: 23px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 4px; border-radius: 7px; background: rgba(6, 14, 24, 0.5); font: 600 13px var(--ws-cond); transition: transform 0.35s cubic-bezier(.2,.8,.2,1); }
+.ws-row.out { opacity: 0.45; text-decoration: line-through; }
 .ws-row.me { background: linear-gradient(90deg, rgba(255, 210, 63, 0.9), rgba(255, 150, 40, 0.75)); color: #1b1203; }
 .ws-rp { width: 18px; text-align: center; font-family: var(--ws-disp); font-size: 13px; }
 .ws-rn { min-width: 22px; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.9); color: #111; font: 700 11px 'JetBrains Mono', monospace; text-align: center; }
@@ -259,4 +261,59 @@ div.ws-warn span { font: 600 14px var(--ws-cond); letter-spacing: 0.1em; }
 	.ws-map { width: 140px; height: 140px; left: 8px; bottom: 8px; }
 	.ws-keys { display: none; }
 	.ws-swatches { grid-template-columns: repeat(8, 1fr); }
+}
+
+/* ---------------------------------------------------------------- ranks, formats, career stats */
+.ws-screen > .ws-main-right { position: absolute; right: 0; bottom: 20px; display: flex; flex-direction: column; gap: 12px; align-items: flex-end; }
+.ws-rank { width: 400px; padding: 14px 18px; pointer-events: auto; box-sizing: border-box; }
+.ws-rank-top { display: flex; align-items: center; gap: 12px; }
+.ws-rank-top > div:nth-child(2) { flex: 1; }
+.ws-rank-badge { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--c); color: #071019; font: 400 22px var(--ws-disp); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 50%, transparent); }
+.ws-rank-name { font: 400 26px var(--ws-disp); font-style: italic; }
+.ws-rating { display: flex; flex-direction: column; align-items: flex-end; font: 700 10px var(--ws-cond); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ws-dim); }
+.ws-rating b { font: 400 24px var(--ws-disp); color: #fff; letter-spacing: 0; }
+.ws-rank-bar { margin: 10px 0 6px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.ws-rank-bar i { display: block; height: 100%; border-radius: 4px; }
+.ws-rank-sub { font: 500 12px Inter, sans-serif; color: var(--ws-dim); }
+.ws-rank-sub b { color: #fff; }
+.ws-ev-tags { display: flex; gap: 6px; }
+.ws-fmt { padding: 2px 8px; border-radius: 6px; font: 700 10.5px var(--ws-cond); letter-spacing: 0.14em; text-transform: uppercase; background: rgba(255, 255, 255, 0.12); }
+.ws-fmt-timetrial { background: #ffd23f; color: #1b1203; }
+.ws-fmt-elimination { background: #ff4b3a; color: #fff; }
+.ws-fmt-duel { background: #c23dff; color: #fff; }
+.ws-fmt-sprint, .ws-fmt-drag { background: #3de0ff; color: #04121e; }
+.ws-fmt-rev { background: rgba(255, 255, 255, 0.85); color: #06121d; }
+.ws-res-targets { display: flex; gap: 14px; margin: -6px 0 12px; font: 600 13px var(--ws-cond); color: var(--ws-dim); }
+.ws-res-targets span.got { color: var(--ws-gold); }
+.ws-res-targets b { font-family: 'JetBrains Mono', monospace; color: #fff; }
+.ws-res-sum small.up { color: #7affc9; font-weight: 700; }
+.ws-res-sum small.down { color: #ff7a5a; font-weight: 700; }
+.ws-rankup { display: flex; align-items: baseline; gap: 12px; margin: -4px 0 12px; padding: 10px 14px; border-radius: 10px; background: linear-gradient(90deg, rgba(255, 210, 63, 0.2), rgba(255, 210, 63, 0)); border: 1px solid rgba(255, 210, 63, 0.4); }
+.ws-rankup span { font: 700 12px var(--ws-cond); letter-spacing: 0.2em; text-transform: uppercase; color: var(--ws-gold); }
+.ws-rankup b { font: 400 26px var(--ws-disp); font-style: italic; }
+.ws-rankup small { font: 500 12px Inter, sans-serif; color: var(--ws-dim); }
+.ws-res-saved { margin: -6px 0 12px; font: 600 12px var(--ws-cond); letter-spacing: 0.1em; color: #7affc9; }
+.ws-stats { display: flex; gap: 16px; flex: 1; min-height: 0; overflow-y: auto; pointer-events: auto; padding-bottom: 24px; }
+.ws-stats-col { display: flex; flex-direction: column; gap: 12px; width: 400px; flex-shrink: 0; }
+.ws-stats-col.wide { width: auto; flex: 1; max-width: 680px; }
+.ws-stats .ws-rank { width: auto; }
+.ws-ladder { padding: 12px 16px; }
+.ws-ladder-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center; padding: 4px 0; font: 600 14px var(--ws-cond); color: var(--ws-dim); }
+.ws-ladder-row i { width: 10px; height: 10px; border-radius: 3px; opacity: 0.45; }
+.ws-ladder-row.done { color: #fff; }
+.ws-ladder-row.done i { opacity: 1; }
+.ws-ladder-row.me b::after { content: '  ◀ you'; color: var(--ws-gold); font-size: 12px; }
+.ws-kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--ws-line); font: 500 13px Inter, sans-serif; color: var(--ws-dim); }
+.ws-kv b { font: 600 13px 'JetBrains Mono', monospace; color: #fff; }
+.ws-cls-row { display: grid; grid-template-columns: 1.6fr 0.6fr 0.6fr 0.7fr 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--ws-line); font: 600 13px var(--ws-cond); }
+.ws-cls-row.hd { color: var(--ws-dim); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
+.ws-cls-row i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; }
+.ws-hist { display: grid; grid-template-columns: 80px 1fr 60px 90px 70px; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--ws-line); font: 500 12.5px Inter, sans-serif; color: var(--ws-dim); }
+.ws-hist b { color: #fff; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ws-hist .m { color: #a8ff8f; font-family: 'JetBrains Mono', monospace; }
+@media (max-width: 900px) {
+	.ws-screen > .ws-main-right { position: static; margin-top: 14px; align-items: stretch; }
+	.ws-rank { width: auto; }
+	.ws-stats { flex-direction: column; }
+	.ws-stats-col { width: auto; }
 }

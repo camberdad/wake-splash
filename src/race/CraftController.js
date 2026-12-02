@@ -641,7 +641,8 @@ export class CraftController {
 
 		}
 
-		const follow = this.airborne ? 0 : 0.85;
+		// (moored in the showroom it rights toward level, so a narrow ski presents upright in a chop)
+		const follow = this.airborne ? 0 : this.moored ? 0.3 : 0.85;
 		const wn = _n.set( - sgx / sa * follow, 1, - sgz / sa * follow ).normalize();
 		if ( this.airborne ) {
 
@@ -656,7 +657,7 @@ export class CraftController {
 		this._nPrev.copy( wn );
 		const tilt = Math.acos( clamp( up.dot( wn ), - 1, 1 ) );
 		const air = this.airborne ? 0.18 : 1;
-		const wnn = this.wn * ( def.stability || 1 );
+		const wnn = this.wn * ( def.stability || 1 ) * ( this.moored ? 1.5 : 1 );
 		const kP = I.x * wnn * wnn * air, kR = I.z * wnn * wnn * air;
 		_v.copy( up ).cross( wn );
 		const s = _v.length();

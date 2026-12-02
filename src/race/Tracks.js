@@ -55,6 +55,55 @@ export const TRACKS = {
 		drag: true,
 	},
 
+	hairpins: {
+		name: 'Harbour Hairpins',
+		blurb: 'The bay folded back on itself: two hairpins either side of the pier head and a flat-out run across the mouth.',
+		loop: true, width: 22, spacing: 55, laps: 3, sea: 'Calm', time: 8.2, minDepth: 2.5,
+		points: [ [ - 120, 140 ], [ - 20, 122 ], [ 60, 150 ], [ 30, 196 ], [ 105, 205 ], [ 150, 255 ], [ 95, 300 ], [ 15, 278 ], [ - 70, 305 ], [ - 150, 268 ], [ - 110, 225 ], [ - 165, 180 ] ],
+	},
+
+	stacks: {
+		name: 'East Point Stacks',
+		blurb: 'Out past the sea stacks off the east headland, round the point and back through the swell.',
+		loop: true, width: 28, spacing: 80, laps: 2, sea: 'Breezy', time: 18.2, minDepth: 3.5,
+		points: [ [ 130, 255 ], [ 230, 330 ], [ 345, 335 ], [ 450, 360 ], [ 440, 450 ], [ 300, 470 ], [ 170, 420 ], [ 90, 330 ] ],
+	},
+
+	eastcoast: {
+		name: 'East Coast Run',
+		blurb: 'North along the east cliffs, round the point, and back down the outside in open water.',
+		loop: true, width: 34, spacing: 120, laps: 2, sea: 'Choppy', time: 11.5, minDepth: 4,
+		points: [ [ 441, 342 ], [ 496, 198 ], [ 525, 90 ], [ 545, - 12 ], [ 600, - 112 ], [ 672, - 220 ], [ 730, - 330 ], [ 850, - 300 ], [ 820, - 140 ], [ 720, 20 ], [ 680, 180 ], [ 620, 330 ], [ 530, 420 ] ],
+	},
+
+	kite: {
+		name: 'Southern Kite',
+		blurb: 'A huge kite of buoys far offshore: long straights, two fast sweepers and two hard corners. Built for 100 mph.',
+		loop: true, width: 48, spacing: 170, laps: 2, sea: 'Breezy', time: 16.8, minDepth: 8,
+		points: [ [ - 450, 600 ], [ 0, 545 ], [ 450, 600 ], [ 640, 780 ], [ 300, 1000 ], [ - 300, 1000 ], [ - 640, 780 ] ],
+	},
+
+	westdash: {
+		name: 'West Coast Dash',
+		blurb: 'Point to point: from the west headland up the cliffs to the north-west corner. No laps, no second chances.',
+		loop: false, width: 34, spacing: 110, laps: 1, sea: 'Breezy', time: 17.2, minDepth: 4,
+		points: [ [ - 295, 466 ], [ - 380, 377 ], [ - 448, 241 ], [ - 475, 131 ], [ - 499, 14 ], [ - 536, - 56 ], [ - 607, - 136 ], [ - 662, - 210 ], [ - 707, - 320 ], [ - 727, - 417 ] ],
+	},
+
+	eastdash: {
+		name: 'East Coast Dash',
+		blurb: 'Point to point: round the east headland and flat out up the east coast to the north-east cape.',
+		loop: false, width: 34, spacing: 110, laps: 1, sea: 'Choppy', time: 9.4, minDepth: 4,
+		points: [ [ 210, 450 ], [ 370, 452 ], [ 441, 342 ], [ 496, 198 ], [ 525, 90 ], [ 545, - 12 ], [ 600, - 112 ], [ 672, - 220 ], [ 718, - 320 ], [ 735, - 457 ] ],
+	},
+
+	northdash: {
+		name: 'North Shore Sprint',
+		blurb: 'Point to point along the island’s wild north shore, under the highest cliffs, in the long ocean swell.',
+		loop: false, width: 36, spacing: 120, laps: 1, sea: 'Choppy', time: 7.6, minDepth: 4,
+		points: [ [ 651, - 687 ], [ 578, - 769 ], [ 465, - 843 ], [ 373, - 888 ], [ 261, - 937 ], [ 167, - 957 ], [ 50, - 961 ], [ - 40, - 965 ], [ - 153, - 960 ], [ - 241, - 940 ], [ - 329, - 912 ], [ - 434, - 862 ], [ - 537, - 800 ], [ - 621, - 742 ] ],
+	},
+
 };
 
-export const TRACK_ORDER = [ 'bay', 'points', 'west', 'oval', 'gp', 'drag' ];
+export const TRACK_ORDER = [ 'bay', 'hairpins', 'points', 'stacks', 'west', 'eastcoast', 'oval', 'kite', 'gp', 'westdash', 'eastdash', 'northdash', 'drag' ];

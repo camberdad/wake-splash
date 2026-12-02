@@ -19,6 +19,8 @@ for ( const id of TRACK_ORDER ) {
 	const t = TRACKS[ id ];
 	const c = new CoursePath( t, td );
 	paths[ id ] = c;
+	// the reversed layout too (same water, other way round: its gates must also be in the water)
+	if ( t.loop !== false ) for ( const g of new CoursePath( t, td, { reverse: true } ).gates ) if ( Math.min( depth( g.left.x, g.left.z ), depth( g.right.x, g.right.z ) ) < 1.5 ) { console.log( `FAIL ${ id } reversed: a buoy in ${ Math.min( depth( g.left.x, g.left.z ), depth( g.right.x, g.right.z ) ).toFixed( 1 ) } m at ${ Math.round( g.x ) },${ Math.round( g.z ) }` ); bad ++; }
 	let minC = Infinity, minE = Infinity, at = null, pier = false, minR = Infinity;
 	for ( let s = 0; s < c.length; s += 4 ) {
 
@@ -63,7 +65,7 @@ for ( let j = 0; j < H; j ++ ) for ( let i = 0; i < W; i ++ ) {
 
 }
 
-const COL = { bay: [ 255, 60, 60 ], points: [ 255, 160, 0 ], west: [ 200, 0, 255 ], oval: [ 255, 255, 0 ], gp: [ 255, 255, 255 ], drag: [ 0, 0, 0 ] };
+const COL = { bay: [ 255, 60, 60 ], points: [ 255, 160, 0 ], west: [ 200, 0, 255 ], oval: [ 255, 255, 0 ], gp: [ 255, 255, 255 ], drag: [ 0, 0, 0 ], hairpins: [ 255, 120, 200 ], stacks: [ 0, 255, 120 ], eastcoast: [ 0, 200, 255 ], kite: [ 255, 230, 120 ], westdash: [ 140, 255, 0 ], eastdash: [ 255, 80, 0 ], northdash: [ 120, 120, 255 ] };
 const plot = ( x, z, c, r = 0 ) => {
 
 	const i0 = Math.round( ( x - X0 ) / mpp ), j0 = Math.round( ( z - Z0 ) / mpp );

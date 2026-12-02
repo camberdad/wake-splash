@@ -21,6 +21,7 @@ slice table is in `src/audio/soundBank.js`.
 | `pier_lap.ogg` | water lapping a dock — loop | [WavesOnTheShore.wav](https://freesound.org/people/richardemoore/sounds/260263/) | richardemoore | CC0 1.0 |
 | `under_reef.ogg` | hydrophone in a cove: snapping-shrimp crackle, low rumble — loop | [Underwater crackling sounds_Hydrophone.wav](https://freesound.org/people/KaleidacousticsAudio/sounds/630436/) | KaleidacousticsAudio | CC0 1.0 |
 | `boat_engine.ogg` | Volvo Penta MD22 marine diesel — loop, pitched with rpm | [Marine diesel engine](https://freesound.org/people/AugustSandberg/sounds/264864/) | AugustSandberg | CC0 1.0 |
+| `pwc_idle.ogg`, `pwc_mid.ogg`, `pwc_high.ogg` | Wake Splash: the jet skis' two-stroke engine — three loops (idle, held rev, high rev), pitched and crossfaded with the rpm (`tools/audio/build-engine.mjs`) | [Gilera Runner 2007 revs backfire cold idle](https://freesound.org/people/lovretta/sounds/140384/) (a 50 cc two-stroke) | lovretta | CC0 1.0 |
 | `boat_lap.ogg` | water lapping a fibreglass hull — loop | [boat knocks fiberglass water laps on hull.flac](https://freesound.org/people/kyles/sounds/637206/) | kyles | CC0 1.0 |
 | `hull_slap.ogg` | 5 water knocks on the hull | [boat knocks fiberglass water laps on hull.flac](https://freesound.org/people/kyles/sounds/637206/) | kyles | CC0 1.0 |
 | `boat_rush.ogg` | bow wave / water past the hull — loop | [Sailing boat, bow wave (close perspective)](https://freesound.org/people/Pfannkuchn/sounds/360631/) | Pfannkuchn | CC0 1.0 |

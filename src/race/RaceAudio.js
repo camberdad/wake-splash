@@ -53,9 +53,11 @@ function noiseBuffer( ctx ) {
 
 class EngineVoice {
 
-	constructor( ctx, out, kind, { positional = false, pitch = 1, cyl = null } = {} ) {
+	constructor( ctx, out, kind, { positional = false, pitch = 1, cyl = null, samples = null } = {} ) {
 
 		this.ctx = ctx;
+		// a recorded engine (the two-stroke loops): played and pitched instead of the oscillators
+		this.samples = samples;
 		this.k = { ...( KINDS[ kind ] || KINDS.pwc ) };
 		if ( cyl ) this.k.cyl = cyl;
 		this.kind = kind;
@@ -106,7 +108,27 @@ class EngineVoice {
 
 		};
 
-		if ( kind !== 'turbine' ) {
+		if ( samples ) {
+
+			// three loops at three engine speeds, each its own gain (the crossfade); no oscillators to drive
+			this.layers = samples.map( ( buf ) => {
+
+				const src = ctx.createBufferSource();
+				src.buffer = buf;
+				src.loop = true;
+				const g = ctx.createGain();
+				g.gain.value = 0;
+				src.connect( g );
+				g.connect( this.lp );
+				src.start( 0, Math.random() * buf.duration );
+				return { src, g };
+
+			} );
+			this.lp.Q.value = 0.5;
+			const silent = () => ( { frequency: { value: 100, setTargetAtTime() {} }, stop() {} } );
+			this.o1 = silent(); this.o2 = silent(); this.o3 = silent();
+
+		} else if ( kind !== 'turbine' ) {
 
 			this.o1 = osc( 'sawtooth', 0.5 );
 			this.o2 = osc( 'square', k.sub * 0.5 );
@@ -189,7 +211,7 @@ class EngineVoice {
 		const r = this.kind === 'turbine' ? 0 : k.idle + ( k.red - k.idle ) * rpm;
 		// lope: cam speed, deep at idle and off load, nearly gone flat out
 		if ( r > 0 ) this.lfo.frequency.setTargetAtTime( Math.max( 3, r / 120 ), now, 0.05 );
-		this.lfoDepth.gain.setTargetAtTime( this.kind === 'turbine' ? 0.03 : 0.04 + 0.26 * ( 1 - load ) * ( 1 - Math.min( 1, rpm ) * 0.6 ), now, 0.08 );
+		this.lfoDepth.gain.setTargetAtTime( this.kind === 'turbine' ? 0.03 : this.layers ? 0.03 * ( 1 - load ) : 0.04 + 0.26 * ( 1 - load ) * ( 1 - Math.min( 1, rpm ) * 0.6 ), now, 0.08 );
 		const f0 = this.o1.frequency.value;
 		this.sub.frequency.setTargetAtTime( Math.max( 20, f0 * 0.5 ), now, 0.05 );
 		this.subG.gain.setTargetAtTime( vol * k.vol * ( this.kind === 'turbine' ? 0.06 : 0.22 * k.sub ) * ( 0.15 + 0.85 * load ), now, 0.08 );
@@ -197,7 +219,7 @@ class EngineVoice {
 		this.rumLP.frequency.setTargetAtTime( 80 + Math.min( 30, speed ) * 4, now, 0.1 );
 		this.rumG.gain.setTargetAtTime( vol * ( airborne ? 0.02 : Math.min( 0.6, 0.18 * Math.min( 1, speed / 25 ) * ( 0.4 + load ) + slam * 0.9 ) ), now, slam > 0.1 ? 0.01 : 0.12 );
 		// air in the pump: the rasp opens up and the whine screams
-		this.ng.gain.setTargetAtTime( k.noise * ( airborne ? 1.7 : 1 ) * ( 0.7 + 0.5 * load ), now, 0.04 );
+		this.ng.gain.setTargetAtTime( k.noise * ( this.layers ? 0.35 : 1 ) * ( airborne ? 1.7 : 1 ) * ( 0.7 + 0.5 * load ), now, 0.04 );
 		if ( this.whg && airborne ) this.whg.gain.setTargetAtTime( k.whine * 1.8, now, 0.04 );
 		// the limiter cutting: the note drops out and the exhaust closes, in stutters
 		if ( limiting ) {
@@ -214,6 +236,7 @@ class EngineVoice {
 		if ( this.dead ) return;
 		const ctx = this.ctx, k = this.k, now = ctx.currentTime, tc = 0.05;
 		const pr = this.pitch * doppler;
+		if ( this.layers ) return this._setSamples( rpm, load, vol, pr );
 		let f;
 		if ( this.kind === 'turbine' ) {
 
@@ -246,6 +269,42 @@ class EngineVoice {
 
 	}
 
+	// the recorded loops: each pitched by rpm against the rpm it was recorded at, crossfaded (equal power)
+	// idle -> held rev -> high rev; the exhaust (low-pass) opens with the load
+	_setSamples( rpm, load, vol, pr ) {
+
+		const now = this.ctx.currentTime, k = this.k;
+		const ANCHOR = [ 0.12, 0.5, 0.88 ];
+		const r = Math.max( 0.05, rpm );
+		const sm = ( a, b, x ) => {
+
+			const t = Math.max( 0, Math.min( 1, ( x - a ) / ( b - a ) ) );
+			return t * t * ( 3 - 2 * t );
+
+		};
+
+		const up1 = sm( 0.18, 0.4, r ), up2 = sm( 0.62, 0.86, r );
+		const w = [ 1 - up1, up1 * ( 1 - up2 ), up2 ].map( ( v ) => Math.sin( v * Math.PI / 2 ) );
+		this.layers.forEach( ( L, i ) => {
+
+			const rate = Math.max( 0.45, Math.min( 2.4, ( r / ANCHOR[ i ] ) ** 0.9 * pr ) );
+			L.src.playbackRate.setTargetAtTime( rate, now, 0.04 );
+			L.g.gain.setTargetAtTime( w[ i ], now, 0.06 );
+
+		} );
+		this.o1.frequency.value = ( 1700 + 6100 * r ) / 60 * 1.5;
+		this.lp.frequency.setTargetAtTime( 1400 + 9000 * Math.pow( Math.max( 0, r * 0.55 + load * 0.45 ), 1.2 ), now, 0.05 );
+		if ( this.whg ) {
+
+			this.wh.frequency.setTargetAtTime( 2400 * ( 0.4 + 0.6 * r ) * pr, now, 0.05 );
+			this.whg.gain.setTargetAtTime( k.whine * 0.5 * ( 0.3 + 0.7 * r ), now, 0.05 );
+
+		}
+
+		this.gain.gain.setTargetAtTime( vol * 0.9 * ( 0.45 + 0.55 * Math.max( load, r * 0.75 ) ), now, 0.06 );
+
+	}
+
 	place( x, y, z ) {
 
 		if ( ! this.panner ) return;
@@ -268,7 +327,7 @@ class EngineVoice {
 		this.gain.gain.setTargetAtTime( 0, now, 0.1 );
 		setTimeout( () => {
 
-			for ( const o of [ this.o1, this.o2, this.o3, this.noise, this.wh, this.lfo, this.sub, this.rum ] ) try {
+			for ( const o of [ this.o1, this.o2, this.o3, this.noise, this.wh, this.lfo, this.sub, this.rum, ...( this.layers || [] ).map( ( L ) => L.src ) ] ) try {
 
 				if ( o ) o.stop();
 
@@ -306,13 +365,43 @@ export class RaceAudio {
 
 	}
 
+	// the recorded two-stroke loops for the jet skis (public/audio/pwc_*.ogg: tools/audio/build-engine.mjs)
+	_loadSamples( ctx ) {
+
+		if ( this._samplesP ) return;
+		const base = ( ( import.meta.env && import.meta.env.BASE_URL ) || '/' ) + 'audio/';
+		this._samplesP = Promise.all( [ 'pwc_idle', 'pwc_mid', 'pwc_high' ].map( ( n ) => fetch( base + n + '.ogg' ).then( ( r ) => {
+
+			if ( ! r.ok ) throw new Error( n + ' ' + r.status );
+			return r.arrayBuffer();
+
+		} ).then( ( a ) => ctx.decodeAudioData( a ) ) ) ).then( ( bufs ) => {
+
+			this.twoStroke = bufs;
+			// swap the voices already playing over to the recording
+			if ( this._playerSound ) this.setPlayer( this._playerSound );
+			for ( const v of this.ai.values() ) v.stop();
+			this.ai.clear();
+
+		} ).catch( ( e ) => console.warn( 'two-stroke samples', e ) );
+
+	}
+
+	_voice( ctx, sound, opts ) {
+
+		const kind = sound.kind || 'pwc';
+		const samples = kind === 'pwc' && this.twoStroke ? this.twoStroke : null;
+		return new EngineVoice( ctx, this.out, kind, { ...opts, cyl: sound.cyl, samples } );
+
+	}
+
 	setPlayer( sound ) {
 
 		const ctx = this.ctx;
 		if ( this.player ) this.player.stop();
 		this.player = null;
 		this._playerSound = sound;
-		if ( ctx && sound ) this.player = new EngineVoice( ctx, this.out, sound.kind, { pitch: sound.pitch || 1, cyl: sound.cyl } );
+		if ( ctx && sound ) this.player = this._voice( ctx, sound, { pitch: sound.pitch || 1 } );
 
 	}
 
@@ -329,6 +418,7 @@ export class RaceAudio {
 
 		const ctx = this.ctx;
 		if ( ! ctx ) return;
+		this._loadSamples( ctx );
 		if ( ! this.player && this._playerSound ) this.setPlayer( this._playerSound );
 		if ( this.player ) {
 
@@ -344,7 +434,8 @@ export class RaceAudio {
 			let v = this.ai.get( r );
 			if ( ! v ) {
 
-				v = new EngineVoice( ctx, this.out, ( r.def.sound || {} ).kind || 'pwc', { positional: true, pitch: ( ( r.def.sound || {} ).pitch || 1 ) * ( 0.96 + 0.08 * ( r.index % 3 ) / 2 ), cyl: ( r.def.sound || {} ).cyl } );
+				const snd = r.def.sound || {};
+				v = this._voice( ctx, snd, { positional: true, pitch: ( snd.pitch || 1 ) * ( 0.96 + 0.08 * ( r.index % 3 ) / 2 ) } );
 				this.ai.set( r, v );
 
 			}

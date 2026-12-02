@@ -1,7 +1,7 @@
 import { Vector3 } from '../engine/index.js';
 import { VEHICLES, MPH } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
-import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY } from './Events.js';
+import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY, RIVAL_LIVERY, FORMATS, trialTargets } from './Events.js';
 import { RaceState } from './RaceState.js';
 import { craftStats, defaultUpgrades, UPGRADE_ORDER, UPGRADES } from './Upgrades.js';
 import { buildCraftAsset } from './craft/CraftFactory.js';
@@ -241,17 +241,20 @@ export class RaceGame {
 		if ( this.menu ) this.menu.loading( true, `Heading to ${ TRACKS[ ev.track ].name }…` );
 		await this.setPlayerCraft( id );
 		const track = TRACKS[ ev.track ];
-		this.conditions( track.sea, track.time );
-		const path = new CoursePath( track, this.app.terrainData );
+		this.conditions( ev.sea || track.sea, ev.time ?? track.time );
+		const path = new CoursePath( track, this.app.terrainData, { reverse: !! ev.reverse } );
 		this.course.show( path );
-		// the field
+		const format = ev.format || ( track.drag ? 'drag' : track.loop === false ? 'sprint' : 'circuit' );
+		// the field (a time trial is you alone; a duel one rival)
 		const diff = DIFFICULTY[ st.settings.difficulty ] || DIFFICULTY.normal;
-		const n = Math.min( this.ai.length, ( ev.field || 6 ) - 1 );
-		const pool = CLASS_FIELD[ ev.class ] || [ id ];
+		const n = format === 'timetrial' ? 0 : format === 'duel' ? 1 : Math.min( this.ai.length, ( ev.field || 6 ) - 1 );
+		let pool = CLASS_FIELD[ ev.class ] || [ id ];
+		// a rival brings the class's fastest craft
+		if ( format === 'duel' ) pool = [ pool.slice().sort( ( a, b2 ) => VEHICLES[ b2 ].topSpeed - VEHICLES[ a ].topSpeed )[ 0 ] ];
 		const L = Math.max( 3.3, ...pool.map( ( v ) => VEHICLES[ v ].hull.L ), VEHICLES[ id ].hull.L );
-		const abreast = track.drag ? n + 1 : L > 7 ? 2 : 3;
+		const abreast = track.drag || format === 'duel' ? Math.max( 2, n + 1 ) : L > 7 ? 2 : 3;
 		const grid = path.grid( n + 1, Math.max( 9, L * 1.8 ), abreast );
-		const pSlot = track.drag ? Math.floor( ( n + 1 ) / 2 ) : Math.min( n, Math.floor( n * 0.6 ) + 1 );
+		const pSlot = n === 0 ? 0 : track.drag || format === 'duel' ? Math.floor( ( n + 1 ) / 2 ) : Math.min( n, Math.floor( n * 0.6 ) + 1 );
 		const names = AI_NAMES.slice().sort( () => Math.random() - 0.5 );
 		const livs = AI_LIVERIES.slice().sort( () => Math.random() - 0.5 );
 		let gi = 0;
@@ -271,10 +274,13 @@ export class RaceGame {
 			const ups = defaultUpgrades();
 			for ( const k of UPGRADE_ORDER ) ups[ k ] = Math.max( 0, Math.min( UPGRADES[ k ].levels.length - 1, Math.round( lvl * ( k === 'nitrous' ? 0.6 : 1 ) + ( Math.random() - 0.5 ) ) ) );
 			const asset = await buildCraftAsset( vid );
-			const skill = Math.max( 0.05, Math.min( 1, ( ev.skill || 0.5 ) + diff.skill + ( Math.random() - 0.5 ) * 0.25 ) );
+			const rival = format === 'duel';
+			const skill = Math.max( 0.05, Math.min( 1, ( ev.skill || 0.5 ) + diff.skill + ( rival ? 0 : ( Math.random() - 0.5 ) * 0.25 ) ) );
 			let number;
 			do number = 2 + Math.floor( Math.random() * 97 ); while ( number === st.number );
-			r.setup( { id: vid, upgrades: ups, livery: livs[ i % livs.length ], name: names[ i ], number, skill, asset } );
+			if ( rival ) number = 1;
+			r.setup( { id: vid, upgrades: ups, livery: rival ? RIVAL_LIVERY : livs[ i % livs.length ], name: rival ? ( ev.rival || 'The Rival' ) : names[ i ], number, skill, asset } );
+			r.eliminated = false;
 			if ( r.mask && asset.hullVolume ) {
 
 				r.mask.mesh.geometry = asset.hullVolume;
@@ -300,14 +306,18 @@ export class RaceGame {
 		b.place( slot.x, slot.z, slot.yaw );
 		b.berth = { position: new Vector3( slot.x, 0, slot.z ), heading: slot.yaw };
 		const p = this.player;
-		Object.assign( p, { name: st.name || 'You', number: st.number, finished: false, finishTime: null, penalty: 0, lapTimes: [], lap: 0, nextGate: 1, gateLap: 0, lastGate: 0, wrongT: 0, missed: 0 } );
+		Object.assign( p, { name: st.name || 'You', number: st.number, finished: false, finishTime: null, penalty: 0, lapTimes: [], lap: 0, nextGate: 1, gateLap: 0, lastGate: 0, wrongT: 0, missed: 0, eliminated: false, elimPlace: 0 } );
 		const pr = path.project( slot.x, slot.z );
 		p.s = path.loop && pr.s > path.length / 2 ? pr.s - path.length : pr.s;
 		p.progress = p.s;
+		const laps = ! path.loop ? 1 : ( ev.laps || track.laps );
+		const myStats = craftStats( id, st.craft( id ).upgrades );
+		const turnG = ( ( VEHICLES[ id ].turn || {} ).g || 1.2 ) * myStats.gripMul;
 		this.race = {
-			ev, path, track, laps: track.drag ? 1 : ( ev.laps || track.laps ), phase: 'intro', t: 0, time: 0, lapStart: 0,
+			ev, path, track, format, laps, phase: 'intro', t: 0, time: 0, lapStart: 0,
 			racers: [ p, ...this.ai.filter( ( r ) => r.active ) ], results: null, quick,
-			grid, finishAt: null,
+			grid, finishAt: null, elimRound: 0,
+			targets: format === 'timetrial' ? trialTargets( path, laps, myStats.topMph, turnG ) : null,
 		};
 		// the entry fee, once the race is set up
 		if ( ! quick ) {
@@ -327,7 +337,13 @@ export class RaceGame {
 
 		}
 
-		if ( this.hud ) this.hud.startRace( this.race );
+		if ( this.hud ) {
+
+			this.hud.startRace( this.race );
+			const F = FORMATS[ format ], T = this.race.targets;
+			this.hud.flash( `${ F.name.toUpperCase() }${ ev.reverse ? ' · REVERSE' : '' }`, 3000, 'lap', T ? `Gold ${ fmt( T.gold ) } · Silver ${ fmt( T.silver ) } · Bronze ${ fmt( T.bronze ) }` : format === 'duel' ? `vs ${ ev.rival || 'your rival' }` : F.blurb );
+
+		}
 		// the flyover: from ahead of the grid, along it, to behind the player
 		const head = path.at( 30 );
 		this._fly = {
@@ -611,7 +627,7 @@ export class RaceGame {
 			const diff = DIFFICULTY[ this.state.settings.difficulty ] || DIFFICULTY.normal;
 			ctx.rubber = gap > 140 ? 1 - diff.rubber - 0.01 : gap < - 160 ? 1 + diff.rubber + 0.01 : 1;
 			r.update( dt, ctx );
-			if ( ! r.finished && go && r.progress >= race.laps * path.length - ( path.loop ? 0 : 0.5 ) ) {
+			if ( ! r.finished && ! r.eliminated && go && r.progress >= race.laps * path.length - ( path.loop ? 0 : 0.5 ) ) {
 
 				r.finished = true;
 				r.finishTime = race.time;
@@ -624,8 +640,47 @@ export class RaceGame {
 
 		// ---- contact: craft against craft, and the marks
 		this.collide( race );
+		// ---- elimination: each time the leader completes a lap, whoever is last is out
+		if ( race.format === 'elimination' && go && path.loop ) {
+
+			const alive = race.racers.filter( ( r ) => r.active && ! r.eliminated && ! r.finished );
+			if ( alive.length > 1 ) {
+
+				const leader = alive.reduce( ( a, b2 ) => b2.progress > a.progress ? b2 : a );
+				const done = Math.floor( leader.progress / path.length );
+				if ( done > race.elimRound && race.elimRound < race.laps - 1 ) {
+
+					race.elimRound ++;
+					const last = alive.reduce( ( a, b2 ) => b2.progress < a.progress ? b2 : a );
+					last.eliminated = true;
+					last.elimPlace = alive.length;
+					last.elimLap = race.elimRound;
+					last.finished = true;
+					last.finishTime = race.time;
+					if ( last.isPlayer ) {
+
+						this.audio.miss();
+						if ( this.hud ) this.hud.flash( 'ELIMINATED', 2600, 'warn', `Out in ${ ordinal( last.elimPlace ) }` );
+						race.phase = 'done';
+						race.finishAt = this.time - 6;
+
+					} else if ( this.hud ) this.hud.flash( `${ last.name.toUpperCase() } IS OUT`, 1600, 'lap', `${ alive.length - 1 } left` );
+
+				}
+
+			}
+
+		}
+
 		// ---- standings
 		const order = race.racers.filter( ( r ) => r.active ).slice().sort( ( a, b2 ) => {
+
+			if ( a.eliminated || b2.eliminated ) {
+
+				if ( a.eliminated && b2.eliminated ) return a.elimPlace - b2.elimPlace;
+				return a.eliminated ? 1 : - 1;
+
+			}
 
 			if ( a.finished && b2.finished ) return ( a.finishTime + ( a.penalty || 0 ) ) - ( b2.finishTime + ( b2.penalty || 0 ) );
 			if ( a.finished ) return - 1;
@@ -740,9 +795,19 @@ export class RaceGame {
 		const p = this.player;
 		p.finished = true;
 		p.finishTime = race.time;
-		const place = 1 + race.racers.filter( ( r ) => r !== p && r.finished && r.finishTime + ( r.penalty || 0 ) < p.finishTime + p.penalty ).length;
+		const t = p.finishTime + p.penalty;
+		if ( race.format === 'timetrial' ) {
+
+			const T = race.targets, medal = t <= T.gold ? 1 : t <= T.silver ? 2 : t <= T.bronze ? 3 : 0;
+			this.audio.finish( medal === 1 );
+			if ( this.hud ) this.hud.flash( [ 'NO MEDAL', 'GOLD!', 'SILVER', 'BRONZE' ][ medal ], 2600, medal === 1 ? 'win' : 'lap', `${ fmt( t ) } · gold ${ fmt( T.gold ) }` );
+			return;
+
+		}
+
+		const place = 1 + race.racers.filter( ( r ) => r !== p && r.finished && ! r.eliminated && r.finishTime + ( r.penalty || 0 ) < t ).length;
 		this.audio.finish( place === 1 );
-		if ( this.hud ) this.hud.flash( place === 1 ? 'WINNER!' : `${ ordinal( place ) } PLACE`, 2600, place === 1 ? 'win' : 'lap', `${ fmt( p.finishTime + p.penalty ) }${ p.penalty ? ` (incl. +${ p.penalty }s)` : '' }` );
+		if ( this.hud ) this.hud.flash( place === 1 ? 'WINNER!' : `${ ordinal( place ) } PLACE`, 2600, place === 1 ? 'win' : 'lap', `${ fmt( t ) }${ p.penalty ? ` (incl. +${ p.penalty }s)` : '' }` );
 
 	}
 
@@ -760,15 +825,37 @@ export class RaceGame {
 
 		}
 
-		const order = race.racers.filter( ( r ) => r.active ).sort( ( a, b2 ) => ( a.finishTime + ( a.penalty || 0 ) ) - ( b2.finishTime + ( b2.penalty || 0 ) ) );
+		// the order: the finishers by time, then the eliminated (the last one out ranked highest)
+		const order = race.racers.filter( ( r ) => r.active ).sort( ( a, b2 ) => {
+
+			if ( a.eliminated || b2.eliminated ) {
+
+				if ( a.eliminated && b2.eliminated ) return a.elimPlace - b2.elimPlace;
+				return a.eliminated ? 1 : - 1;
+
+			}
+
+			return ( a.finishTime + ( a.penalty || 0 ) ) - ( b2.finishTime + ( b2.penalty || 0 ) );
+
+		} );
 		const place = order.indexOf( p ) + 1;
 		const ev = race.ev;
-		const prize = race.quick ? 0 : ( ev.prizes[ place - 1 ] || 0 );
-		const bestLap = p.lapTimes.length ? Math.min( ...( path.loop ? p.lapTimes : p.lapTimes ) ) : null;
-		const trackKey = race.track === TRACKS.drag ? `${ ev.track }:${ ev.class }` : `${ ev.track }:${ ev.class }`;
+		const time = p.finishTime + p.penalty;
+		const T = race.targets;
+		const medal = T && ! p.eliminated ? ( time <= T.gold ? 1 : time <= T.silver ? 2 : time <= T.bronze ? 3 : 0 ) : 0;
+		const prize = race.quick ? 0 : race.format === 'timetrial' ? ( medal ? ev.prizes[ medal - 1 ] || 0 : 0 ) : ( ev.prizes[ place - 1 ] || 0 );
+		const bestLap = p.lapTimes.length ? Math.min( ...p.lapTimes ) : null;
+		const trackKey = `${ ev.track }${ ev.reverse ? '@r' : '' }:${ ev.class }`;
 		const prevRecord = this.state.records[ trackKey ];
-		const res = race.quick ? { lapRecord: false } : this.state.recordResult( { eventId: ev.id, place, prize, time: p.finishTime + p.penalty, bestLap, trackKey, field: order.length } );
-		race.results = { order, place, prize, bestLap, lapRecord: res.lapRecord, prevRecord, entry: ev.entry, penalty: p.penalty, missed: p.missed };
+		const res = race.quick ? { lapRecord: false, repGain: 0, ratingDelta: 0 } : this.state.recordResult( {
+			eventId: ev.id, eventName: ev.name, place, prize, time, bestLap, trackKey, field: order.length, cls: ev.class,
+			format: race.format, medal, craft: this._craftId, opponents: order.filter( ( r ) => ! r.isPlayer ).map( ( r ) => r.skill ?? 0.5 ),
+		} );
+		race.results = {
+			order, place, prize, bestLap, lapRecord: res.lapRecord, prevRecord, entry: ev.entry, penalty: p.penalty, missed: p.missed,
+			format: race.format, medal, targets: T, time, eliminated: p.eliminated,
+			repGain: res.repGain, ratingDelta: res.ratingDelta, rankUp: res.rankUp, firstWin: res.firstWin,
+		};
 		if ( this.menu ) this.menu.show( 'results', race.results );
 		if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();
 

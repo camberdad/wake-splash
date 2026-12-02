@@ -1,5 +1,5 @@
 // node search.mjs "query" [pages]  -> CC0-only Freesound results: id user duration title
-const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const UA = 'WakeSplash-audio-tool/1.0 (CC0 sound sourcing)';
 const q = process.argv[ 2 ], pages = Number( process.argv[ 3 ] || 1 );
 for ( let p = 1; p <= pages; p ++ ) {
 	const url = `https://freesound.org/search/?q=${ encodeURIComponent( q ) }&f=license:%22Creative+Commons+0%22&page=${ p }`;

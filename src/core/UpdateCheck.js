@@ -113,7 +113,7 @@ function applyUpdate( version, onBeforeReload = null ) {
 	card.className = 'ww-update';
 	card.setAttribute( 'role', 'status' );
 	card.setAttribute( 'aria-live', 'polite' );
-	card.innerHTML = `<div class="ww-update-title">Updating Water Wars</div>
+	card.innerHTML = `<div class="ww-update-title">Updating Wake Splash</div>
 		<div class="ww-update-track"><div class="ww-update-fill"></div></div>
 		<div class="ww-update-status">Loading v${ version }…</div>`;
 	document.body.append( card );

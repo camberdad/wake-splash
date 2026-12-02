@@ -1,6 +1,6 @@
 import { VEHICLES, VEHICLE_ORDER, CLASSES, LIVERY_STYLES, PAINT_SWATCHES } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
-import { EVENTS } from './Events.js';
+import { EVENTS, FORMATS, RANKS, rankFor } from './Events.js';
 import { UPGRADES, UPGRADE_ORDER, craftStats, statBars } from './Upgrades.js';
 import { fmt, ordinal } from './RaceGame.js';
 import { VERSION } from '../version.js';
@@ -146,9 +146,10 @@ export class RaceMenu {
 				this.show( 'garage' );
 
 			} ),
-			this.btn( '<b>Dealership</b><span>Jet skis and race boats</span>', 'big', () => this.show( 'dealer' ) ),
+			this.btn( '<b>Dealership</b><span>Buy, or test ride any craft for free</span>', 'big', () => this.show( 'dealer' ) ),
 			this.btn( '<b>Free Ride</b><span>Take your craft out on the water</span>', 'big', () => g.freeRide() ),
-			this.btn( '<b>Settings</b><span>Difficulty, units, sound, graphics</span>', 'big', () => this.show( 'settings' ) ),
+			this.btn( '<b>Career Stats</b><span>Your rank, rating, records and races</span>', 'big', () => this.show( 'stats' ) ),
+			this.btn( '<b>Settings</b><span>Difficulty, sound, graphics, save backup</span>', 'big', () => this.show( 'settings' ) ),
 		);
 		left.append( nav );
 		// the racer
@@ -172,8 +173,26 @@ export class RaceMenu {
 		} );
 		left.append( prof );
 		el.append( left );
-		el.append( this.craftCard( id, { title: 'Your craft' } ) );
+		const right = h( 'div', 'ws-main-right' );
+		right.append( this.rankCard(), this.craftCard( id, { title: 'Your craft' } ) );
+		el.append( right );
 		void def;
+
+	}
+
+	// your rank (reputation), its progress to the next, your rating; saved after every race
+	rankCard() {
+
+		const st = this.state, r = st.rank;
+		const card = h( 'div', 'ws-rank ws-glass' );
+		const saved = st.lastSaved ? `saved ${ new Date( st.lastSaved ).toLocaleTimeString( [], { hour: 'numeric', minute: '2-digit' } ) }` : 'new career';
+		card.innerHTML = `
+			<div class="ws-rank-top"><span class="ws-rank-badge" style="--c:${ r.color }">${ r.index + 1 }</span>
+				<div><div class="ws-card-kicker">Rank · ${ saved }</div><b class="ws-rank-name" style="color:${ r.color }">${ r.name }</b></div>
+				<div class="ws-rating"><span>Rating</span><b>${ st.rating }</b></div></div>
+			<div class="ws-rank-bar"><i style="width:${ ( r.progress * 100 ).toFixed( 0 ) }%;background:${ r.color }"></i></div>
+			<div class="ws-rank-sub">${ r.next ? `${ st.rep } / ${ r.next.rep } rep to <b>${ r.next.name }</b>` : `${ st.rep } rep · the top of the ladder` }</div>`;
+		return card;
 
 	}
 
@@ -260,18 +279,25 @@ export class RaceMenu {
 			const res = st.events[ ev.id ];
 			const locked = st.rep < ( ev.rep || 0 );
 			const card = h( 'div', 'ws-event ws-glass' + ( locked ? ' locked' : '' ) );
-			const medal = res ? ( res.best === 1 ? '🥇' : res.best === 2 ? '🥈' : res.best === 3 ? '🥉' : ordinal( res.best ) ) : '';
+			const fmtId = ev.format || ( t.drag ? 'drag' : t.loop === false ? 'sprint' : 'circuit' );
+			const F = FORMATS[ fmtId ];
+			const trial = fmtId === 'timetrial';
+			const medal = ! res ? '' : trial ? ( [ '', '🥇', '🥈', '🥉' ][ res.medal ] || '' ) : ( res.best === 1 ? '🥇' : res.best === 2 ? '🥈' : res.best === 3 ? '🥉' : res.best < 99 ? ordinal( res.best ) : '' );
+			const sea = ev.sea || t.sea, hour = ev.time ?? t.time;
+			const lapsTxt = ! t.loop ? ( t.drag ? '1/8 mile' : 'point to point' ) : `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }`;
+			const need = rankFor( ev.rep || 0 );
 			card.innerHTML = `
 				<div class="ws-ev-top"><b>${ ev.name }</b><span class="ws-medal">${ medal }</span></div>
-				<div class="ws-ev-track">${ t.name } · ${ t.loop ? `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }` : 'sprint' } · ${ ( t.loop ? ev.laps : 1 ) * Math.round( this.trackLength( ev.track ) / 10 ) / 100 } km</div>
-				<p>${ t.blurb }</p>
+				<div class="ws-ev-tags"><span class="ws-fmt ws-fmt-${ fmtId }">${ F.name }</span>${ ev.reverse ? '<span class="ws-fmt ws-fmt-rev">Reverse</span>' : '' }</div>
+				<div class="ws-ev-track">${ t.name } · ${ lapsTxt } · ${ ( ( t.loop ? ev.laps : 1 ) * this.trackLength( ev.track ) / 1000 ).toFixed( 1 ) } km</div>
+				<p>${ fmtId === 'duel' ? `One on one against <b>${ esc( ev.rival || 'a rival' ) }</b>. ` : '' }${ F.blurb } ${ t.blurb }</p>
 				<div class="ws-ev-meta">
-					<span>${ SEA_ICON[ t.sea ] || '' } ${ t.sea }</span><span>☀ ${ hourText( t.time ) }</span><span>👥 ${ ev.field } racers</span>
+					<span>${ SEA_ICON[ sea ] || '' } ${ sea }</span><span>☀ ${ hourText( hour ) }</span><span>👥 ${ trial ? 'solo' : ev.field + ' racers' }</span>
 				</div>
-				<div class="ws-ev-money"><span>Entry <b>${ money( ev.entry ) }</b></span><span>1st <b>${ money( ev.prizes[ 0 ] ) }</b></span><span>Podium <b>${ money( ev.prizes[ 2 ] || 0 ) }</b></span></div>
-				${ res && res.bestTime ? `<div class="ws-ev-best">Best: ${ ordinal( res.best ) } · ${ fmt( res.bestTime ) } · ${ res.wins } win${ res.wins === 1 ? '' : 's' }</div>` : '' }`;
+				<div class="ws-ev-money"><span>Entry <b>${ money( ev.entry ) }</b></span><span>${ trial ? 'Gold' : '1st' } <b>${ money( ev.prizes[ 0 ] ) }</b></span>${ ev.prizes[ 2 ] ? `<span>${ trial ? 'Bronze' : '3rd' } <b>${ money( ev.prizes[ 2 ] ) }</b></span>` : '' }</div>
+				${ res && res.bestTime ? `<div class="ws-ev-best">Best: ${ trial ? ( [ 'no medal', 'gold', 'silver', 'bronze' ][ res.medal || 0 ] ) : ordinal( res.best ) } · ${ fmt( res.bestTime ) } · ${ res.wins } win${ res.wins === 1 ? '' : 's' }</div>` : '' }`;
 			const act = h( 'div', 'ws-ev-act' );
-			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 ${ ev.rep } reputation` ) );
+			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ need.color }">${ need.name }</b> (${ ev.rep } rep)` ) );
 			else if ( ! elig.length ) act.append( this.btn( `Buy a ${ cls.name }`, 'small', () => {
 
 				this.dealerClass = this.eventClass;
@@ -659,6 +685,45 @@ export class RaceMenu {
 		} ) );
 		adv.append( ao );
 		box.append( adv );
+		// the career is saved in this browser after every change; a save code takes it to another one
+		const bk = h( 'div', 'ws-set-row' );
+		bk.append( h( 'span', '', 'Save backup' ) );
+		const bo = h( 'div', 'ws-styles' );
+		bo.append( this.btn( 'Copy save code', 'chip', async () => {
+
+			const code = st.exportCode();
+			try {
+
+				await navigator.clipboard.writeText( code );
+				this.toast( 'Save code copied: paste it into Restore on any browser or device' );
+
+			} catch ( e ) {
+
+				window.prompt( 'Your save code (copy it somewhere safe):', code );
+
+			}
+
+		} ) );
+		bo.append( this.btn( 'Restore from code', 'chip', () => {
+
+			const code = window.prompt( 'Paste a Wake Splash save code. This replaces the career in this browser.' );
+			if ( ! code ) return;
+			try {
+
+				st.importCode( code );
+				g.setPlayerCraft( st.selected, { place: true } );
+				this.toast( `Career restored: ${ st.name || 'racer' }, ${ st.rank.name }, ${ money( st.money ) }` );
+				this.show( 'main' );
+
+			} catch ( e ) {
+
+				this.toast( e.message );
+
+			}
+
+		} ) );
+		bk.append( bo );
+		box.append( bk );
 		const rs = h( 'div', 'ws-set-row' );
 		rs.append( h( 'span', '', 'Career' ) );
 		rs.append( this.btn( 'Reset career', 'ghost danger small', () => {
@@ -678,6 +743,55 @@ export class RaceMenu {
 			<span>Gamepad: RT throttle · LT brake · stick steer · A nitrous · LB/RB trim · Y camera · X reset · Start pause</span>
 			<span>Trim the bow <b>down</b> for the launch and the corners, <b>up</b> on the straights for top speed. Jet skis only steer with throttle on.</span>` ) );
 		el.append( box );
+
+	}
+
+	// ---------------------------------------------------------------- career stats
+
+	screen_stats( el ) {
+
+		const st = this.state;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Career Stats' ) );
+		el.append( head );
+		const wrap = h( 'div', 'ws-stats' );
+		const left = h( 'div', 'ws-stats-col' );
+		left.append( this.rankCard() );
+		const ladder = h( 'div', 'ws-ladder ws-glass' );
+		ladder.innerHTML = '<div class="ws-card-kicker">The ladder</div>' + RANKS.map( ( r, i ) => `<div class="ws-ladder-row${ st.rep >= r.rep ? ' done' : '' }${ st.rank.index === i ? ' me' : '' }"><i style="background:${ r.color }"></i><b>${ r.name }</b><span>${ r.rep } rep</span></div>` ).join( '' );
+		left.append( ladder );
+		const tot = h( 'div', 'ws-ladder ws-glass' );
+		const S = st.stats;
+		tot.innerHTML = `<div class="ws-card-kicker">Totals</div>
+			<div class="ws-kv"><span>Races</span><b>${ S.races }</b></div><div class="ws-kv"><span>Wins</span><b>${ S.wins }</b></div>
+			<div class="ws-kv"><span>Podiums</span><b>${ S.podiums }</b></div><div class="ws-kv"><span>Time-trial medals</span><b>${ S.medals || 0 }</b></div>
+			<div class="ws-kv"><span>Prize money</span><b>${ money( S.earned ) }</b></div><div class="ws-kv"><span>Peak rating</span><b>${ st.peakRating }</b></div>
+			<div class="ws-kv"><span>On the water</span><b>${ ( S.distance / 1609.34 ).toFixed( 1 ) } mi</b></div>`;
+		left.append( tot );
+		const right = h( 'div', 'ws-stats-col wide' );
+		const cls = h( 'div', 'ws-ladder ws-glass' );
+		cls.innerHTML = '<div class="ws-card-kicker">By class</div><div class="ws-cls-row hd"><span>Class</span><span>Races</span><span>Wins</span><span>Podiums</span><span>Prize money</span></div>' + Object.entries( CLASSES ).map( ( [ k, c ] ) => {
+
+			const b = st.byClass[ k ] || { races: 0, wins: 0, podiums: 0, earned: 0 };
+			return `<div class="ws-cls-row"><span><i style="background:${ c.color }"></i>${ c.name }</span><span>${ b.races }</span><span>${ b.wins }</span><span>${ b.podiums }</span><span>${ money( b.earned ) }</span></div>`;
+
+		} ).join( '' );
+		right.append( cls );
+		const rec = h( 'div', 'ws-ladder ws-glass' );
+		const recs = Object.entries( st.records );
+		rec.innerHTML = '<div class="ws-card-kicker">Lap records</div>' + ( recs.length ? recs.map( ( [ key, t ] ) => {
+
+			const [ tr, c ] = key.split( ':' );
+			const [ id, rev ] = tr.split( '@' );
+			return `<div class="ws-kv"><span>${ TRACKS[ id ] ? TRACKS[ id ].name : id }${ rev ? ' (reverse)' : '' } · ${ CLASSES[ c ] ? CLASSES[ c ].name : c }</span><b>${ fmt( t ) }</b></div>`;
+
+		} ).join( '' ) : '<p class="ws-note">Finish a race to set your first lap record.</p>' );
+		right.append( rec );
+		const hist = h( 'div', 'ws-ladder ws-glass' );
+		hist.innerHTML = '<div class="ws-card-kicker">Recent races</div>' + ( st.history.length ? st.history.slice( 0, 12 ).map( ( r ) => `<div class="ws-hist"><span>${ new Date( r.t ).toLocaleDateString() }</span><b>${ esc( r.event || '' ) }</b><span>${ r.medal ? [ '', '🥇', '🥈', '🥉' ][ r.medal ] : r.place ? `${ ordinal( r.place ) }/${ r.field }` : '' }</span><span class="m">${ money( r.prize ) }</span><span>+${ r.repGain || 0 } rep</span></div>` ).join( '' ) : '<p class="ws-note">No races yet. Your results are kept here.</p>' );
+		right.append( hist );
+		wrap.append( left, right );
+		el.append( wrap );
 
 	}
 
@@ -716,13 +830,17 @@ export class RaceMenu {
 		const box = h( 'div', 'ws-results ws-glass' );
 		const ev = race ? race.ev : null;
 		box.append( h( 'div', 'ws-res-kicker', ev ? `${ ev.name } · ${ TRACKS[ ev.track ].name }` : 'Results' ) );
-		box.append( h( 'h2', 'ws-res-title', R.place === 1 ? 'You win!' : `${ ordinal( R.place ) } place` ) );
+		const trial = R.format === 'timetrial';
+		const title = trial ? [ 'No medal', 'Gold medal!', 'Silver medal', 'Bronze medal' ][ R.medal || 0 ]
+			: R.eliminated ? `Eliminated · ${ ordinal( R.place ) }` : R.place === 1 ? 'You win!' : `${ ordinal( R.place ) } place`;
+		box.append( h( 'h2', 'ws-res-title', title ) );
+		if ( trial && R.targets ) box.append( h( 'div', 'ws-res-targets', [ [ 'Gold', R.targets.gold, 1 ], [ 'Silver', R.targets.silver, 2 ], [ 'Bronze', R.targets.bronze, 3 ] ].map( ( [ n, t, m ] ) => `<span class="${ R.medal && R.medal <= m ? 'got' : '' }">${ n } <b>${ fmt( t ) }</b></span>` ).join( '' ) + `<span>You <b>${ fmt( R.time ) }</b></span>` ) );
 		const lead = R.order[ 0 ];
 		const table = h( 'div', 'ws-res-table' );
 		R.order.forEach( ( r, i ) => {
 
 			const t = r.finishTime + ( r.penalty || 0 );
-			const gap = i === 0 ? fmt( t ) : `+${ ( t - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 2 ) }`;
+			const gap = r.eliminated ? `Out · lap ${ r.elimLap || '?' }` : i === 0 ? fmt( t ) : `+${ ( t - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 2 ) }`;
 			const veh = r.isPlayer ? VEHICLES[ g._craftId ] : r.def;
 			table.append( h( 'div', 'ws-res-row' + ( r.isPlayer ? ' me' : '' ), `<span class="p">${ i + 1 }</span><span class="n">${ r.number }</span><span class="nm">${ esc( r.isPlayer ? ( r.name || 'You' ) : r.name ) }</span><span class="v">${ veh ? veh.name : '' }</span><span class="t">${ gap }${ r.estimated ? '*' : '' }</span>` ) );
 
@@ -733,8 +851,12 @@ export class RaceMenu {
 			<span>Prize <b>${ money( R.prize ) }</b></span>
 			<span>Entry <b>-${ money( R.entry ) }</b></span>
 			<span>Best lap <b>${ fmt( R.bestLap ) }</b>${ R.lapRecord ? ' <em>RECORD!</em>' : R.prevRecord ? ` <small>record ${ fmt( R.prevRecord ) }</small>` : '' }</span>
-			${ R.missed ? `<span>Missed gates <b>${ R.missed } (+${ R.penalty }s)</b></span>` : '' }`;
+			${ R.missed ? `<span>Missed gates <b>${ R.missed } (+${ R.penalty }s)</b></span>` : '' }
+			<span>Reputation <b>+${ R.repGain || 0 }</b>${ R.firstWin ? ' <em>FIRST WIN!</em>' : '' }</span>
+			${ trial ? '' : `<span>Rating <b>${ this.state.rating }</b> <small class="${ ( R.ratingDelta || 0 ) >= 0 ? 'up' : 'down' }">${ ( R.ratingDelta || 0 ) >= 0 ? '+' : '' }${ R.ratingDelta || 0 }</small></span>` }`;
 		box.append( sum );
+		if ( R.rankUp ) box.append( h( 'div', 'ws-rankup', `<span>Rank up!</span><b style="color:${ R.rankUp.color }">${ R.rankUp.name }</b><small>New events are open in the career.</small>` ) );
+		box.append( h( 'div', 'ws-res-saved', '✓ Career saved' ) );
 		const act = h( 'div', 'ws-res-act' );
 		act.append( this.btn( 'Continue', 'primary', () => g.toMenu() ) );
 		act.append( this.btn( `Race again · ${ money( ev ? ev.entry : 0 ) }`, 'ghost', async () => {

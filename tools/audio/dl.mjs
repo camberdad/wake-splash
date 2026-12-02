@@ -1,6 +1,6 @@
 // node dl.mjs id:user ...  -> raw/<id>.ogg + raw/<id>.json (title, author, license, url, description)
 import fs from 'node:fs';
-const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const UA = 'WakeSplash-audio-tool/1.0 (CC0 sound sourcing)';
 const items = process.argv.slice( 2 ).map( ( s ) => s.split( ':' ) );
 const sleep = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
 async function one( [ id, user ] ) {

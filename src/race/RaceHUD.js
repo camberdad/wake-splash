@@ -42,6 +42,7 @@ export class RaceHUD {
 				<div><span class="ws-k">LAST</span><b class="ws-last">--:--.--</b></div>
 				<div><span class="ws-k">BEST</span><b class="ws-best">--:--.--</b></div>
 				<div class="ws-pen" hidden><span class="ws-k">PEN</span><b class="ws-penv">+0s</b></div>
+				<div class="ws-tt" hidden><span class="ws-k">GOLD</span><b class="ws-ttv">--</b></div>
 			</div>` );
 		this.board = h( 'div', 'ws-board' );
 		// ---- the next gate
@@ -148,6 +149,7 @@ export class RaceHUD {
 		this._keysT = 9;
 		this.board.innerHTML = '';
 		this._rows = new Map();
+		this._lay = null;
 
 	}
 
@@ -211,8 +213,22 @@ export class RaceHUD {
 		const p = g.player, path = race.path;
 		// position, laps, times
 		const n = race.order ? race.order.length : race.racers.length;
-		this.posEl.querySelector( '.ws-pos-n' ).textContent = p.place || '-';
-		this.posEl.querySelector( '.ws-pos-of' ).textContent = `/${ n }`;
+		const trial = race.format === 'timetrial';
+		this.posEl.querySelector( '.ws-pos-n' ).textContent = trial ? '⏱' : p.place || '-';
+		this.posEl.querySelector( '.ws-pos-of' ).textContent = trial ? '' : `/${ n }`;
+		const tt = this.posEl.querySelector( '.ws-tt' );
+		tt.hidden = ! trial;
+		if ( trial && race.targets ) {
+
+			// against gold: the time so far less gold's time to this point of the course
+			const total = race.laps * path.length;
+			const frac = Math.max( 0, Math.min( 1, p.progress / total ) );
+			const d = ( p.finished ? p.finishTime + p.penalty : race.time + p.penalty ) - race.targets.gold * frac;
+			const v = tt.querySelector( '.ws-ttv' );
+			v.textContent = race.phase === 'go' || p.finished ? `${ d >= 0 ? '+' : '−' }${ Math.abs( d ).toFixed( 1 ) }s` : fmt( race.targets.gold );
+			v.style.color = d <= 0 ? '#7affc9' : d < race.targets.gold * 0.07 ? '#ffd23f' : '#ff7a5a';
+
+		}
 		this.posEl.querySelector( '.ws-lap' ).textContent = path.loop ? `${ Math.min( race.laps, p.gateLap + 1 ) }/${ race.laps }` : 'SPRINT';
 		this.posEl.querySelector( '.ws-time' ).textContent = fmt( p.finished ? p.finishTime : race.time );
 		const L = p.lapTimes;
@@ -221,6 +237,16 @@ export class RaceHUD {
 		const pen = this.posEl.querySelector( '.ws-pen' );
 		pen.hidden = ! p.penalty;
 		pen.querySelector( '.ws-penv' ).textContent = `+${ p.penalty }s`;
+		// the standings sit under the timing panel, which grows a row for a penalty or a
+		// gold split; a time trial has no standings (it is you alone)
+		const lay = `${ trial }${ pen.hidden }`;
+		if ( lay !== this._lay ) {
+
+			this._lay = lay;
+			this.board.hidden = trial;
+			this.board.style.top = `${ Math.max( 200, this.posEl.offsetTop + this.posEl.offsetHeight + 12 ) }px`;
+
+		}
 		// standings (gaps from the leader by progress / pace)
 		if ( race.order ) this._standings( race );
 		// the next gate: the arrow points at it relative to the camera's heading
@@ -259,11 +285,13 @@ export class RaceHUD {
 			}
 
 			el.style.transform = `translateY(${ i * 26 }px)`;
+			el.classList.toggle( 'out', !! r.eliminated );
 			el.querySelector( '.ws-rp' ).textContent = i + 1;
 			el.querySelector( '.ws-rn' ).textContent = r.number;
 			el.querySelector( '.ws-rname' ).textContent = r.isPlayer ? ( r.name || 'You' ) : r.name;
 			let gap = '';
-			if ( i > 0 ) {
+			if ( r.eliminated ) gap = 'OUT';
+			else if ( i > 0 ) {
 
 				if ( r.finished && lead.finished ) gap = `+${ ( r.finishTime + ( r.penalty || 0 ) - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 1 ) }`;
 				else {
