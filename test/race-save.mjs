@@ -25,6 +25,9 @@ ok( threw && other.money === 7000, 'a bad code is refused and changes nothing' )
 let msg = '';
 try { other.importCode( 'WS1.garbage' ); } catch ( e ) { msg = e.message; }
 ok( /damaged/.test( msg ) && other.money === 7000, `a truncated code says so ("${ msg }")` );
+ok( /^[0-9a-f-]{36}$/.test( s.online.id ) && /^[0-9a-f]{32}$/.test( s.online.secret ) && other.online.id === s.online.id && other.online.secret === s.online.secret,
+	'the leaderboard identity is kept, and the save code carries it to another device' );
+ok( new RaceState().online.id !== s.online.id, 'a new career gets its own leaderboard identity' );
 const pod = other.stats.podiums;
 other.recordResult( { eventId: 'rec-duel', place: 2, prize: 600, field: 2, cls: 'pwc-rec', format: 'duel', opponents: [ 0.78 ] } );
 ok( other.stats.podiums === pod, 'losing a two-way duel is not a podium' );

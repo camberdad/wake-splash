@@ -3,6 +3,7 @@ import { VEHICLES, MPH } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY, RIVAL_LIVERY, FORMATS, trialTargets } from './Events.js';
 import { RaceState } from './RaceState.js';
+import { Leaderboard } from './Leaderboard.js';
 import { craftStats, defaultUpgrades, UPGRADE_ORDER, UPGRADES } from './Upgrades.js';
 import { buildCraftAsset } from './craft/CraftFactory.js';
 import { applyLivery } from './craft/CraftMaterial.js';
@@ -46,6 +47,7 @@ export class RaceGame {
 
 		this.app = app;
 		this.state = new RaceState().load();
+		this.board = new Leaderboard( this.state ); // the online leaderboard (posts once you join)
 		this.ownsCamera = true;
 		this.mats = app.craftMats;
 		this.glass = app.craftGlass;
@@ -272,7 +274,7 @@ export class RaceGame {
 			const vid = pool[ ( i + Math.floor( Math.random() * pool.length ) ) % pool.length ];
 			const lvl = Math.max( 0, ( ev.ai || 0 ) + diff.ai + ( Math.random() - 0.5 ) * 1.2 );
 			const ups = defaultUpgrades();
-			for ( const k of UPGRADE_ORDER ) ups[ k ] = Math.max( 0, Math.min( UPGRADES[ k ].levels.length - 1, Math.round( lvl * ( k === 'nitrous' ? 0.6 : 1 ) + ( Math.random() - 0.5 ) ) ) );
+			for ( const k of UPGRADE_ORDER ) ups[ k ] = Math.max( 0, Math.min( UPGRADES[ k ].levels.length - 1, Math.round( lvl * ( k === 'nitrous' || k === 'turbo' ? 0.6 : 1 ) + ( Math.random() - 0.5 ) ) ) );
 			const asset = await buildCraftAsset( vid );
 			const rival = format === 'duel';
 			const skill = Math.max( 0.05, Math.min( 1, ( ev.skill || 0.5 ) + diff.skill + ( rival ? 0 : ( Math.random() - 0.5 ) * 0.25 ) ) );
@@ -858,6 +860,21 @@ export class RaceGame {
 		};
 		if ( this.menu ) this.menu.show( 'results', race.results );
 		if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();
+		// the online leaderboard (once joined): your new standing, onto the results when it answers
+		if ( ! race.quick && this.board.joined ) {
+
+			race.results.board = { pending: true };
+			this.board.submit().then( ( r ) => {
+
+				race.results.board = r;
+
+			} ).catch( ( e ) => {
+
+				race.results.board = { error: e.message };
+
+			} ).finally( () => this.menu && this.menu.boardUpdate( race.results ) );
+
+		}
 
 	}
 

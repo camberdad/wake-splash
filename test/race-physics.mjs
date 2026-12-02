@@ -114,3 +114,33 @@ for ( const id of ids ) {
 	console.log( `riptide maxed: top ${ ( c.velocity.length() / MPH ).toFixed( 1 ) } mph (est ${ craftStats( 'riptide', ups ).topMph.toFixed( 1 ) })` );
 
 }
+
+// the turbo: more top speed once it spools, boost that builds after a lag, the blow-off valve on a lift
+{
+
+	const top = ( ups ) => {
+
+		const { c, q } = makeCraft( 'bass', ups );
+		let boostAt1s = 0;
+		run( c, q, 45, ( t ) => {
+
+			c.setInput( 1, 0, 1 / 60 );
+			if ( t < 1 ) boostAt1s = c.turbo;
+
+		} );
+		const v = c.velocity.length() / MPH, boost = c.turbo;
+		const n0 = c.bovCount;
+		run( c, q, 0.5, () => c.setInput( 0, 0, 1 / 60 ) ); // lift
+		return { v, boost, boostAt1s, bov: c.bovCount - n0, after: c.turbo };
+
+	};
+
+	const stock = top( defaultUpgrades() ), tt = top( { ...defaultUpgrades(), turbo: 3 } );
+	const ok = tt.v > stock.v + 3 && tt.boost > 0.9 && tt.boostAt1s < 0.75 && tt.bov === 1 && tt.after < 0.1 && stock.bov === 0;
+	console.log( `${ ok ? 'ok  ' : 'FAIL' } bass turbo: top ${ stock.v.toFixed( 1 ) } -> ${ tt.v.toFixed( 1 ) } mph (est ${ craftStats( 'bass', { ...defaultUpgrades(), turbo: 3 } ).topMph.toFixed( 1 ) }), boost ${ tt.boostAt1s.toFixed( 2 ) } at 1 s -> ${ tt.boost.toFixed( 2 ) }, blow-off on lift ${ tt.bov }, boost after ${ tt.after.toFixed( 2 ) }` );
+	if ( ! ok ) process.exitCode = 1;
+	const tl = craftStats( 'thunder', { ...defaultUpgrades(), turbo: 3 } ).turbo.lv;
+	console.log( `${ tl === 0 ? 'ok  ' : 'FAIL' } a turbine takes no turbo` );
+	if ( tl !== 0 ) process.exitCode = 1;
+
+}

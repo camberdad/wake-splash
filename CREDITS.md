@@ -8,7 +8,7 @@ assets below keep their own licences.
 
 ## Audio: `public/audio/`
 
-43 field recordings from [Freesound](https://freesound.org) (one of them, a two-stroke scooter, is the jet skis' engine), all released under
+54 field recordings from [Freesound](https://freesound.org) (12 of them are the race craft's engines: two-strokes, a Sea-Doo, outboards, V8s, diesels and turbines), all released under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). No attribution is required, but every file is
 credited with its author and source link in [`public/audio/CREDITS.md`](public/audio/CREDITS.md).
 
@@ -17,7 +17,7 @@ richardemoore, KaleidacousticsAudio, AugustSandberg, kyles, Pfannkuchn, 200221-W
 Nox_Sound, ryansitz, SilentStrikeZ, SecureSubset, tbsounddesigns, qubodup, blaukreuz, wormer2, roboroo,
 squashy555, Soojay, coalcon, dubminister, nathankwright, SorenF109, LaScienceMusicale, KEVOY, mikewest,
 tosha73, paulprit, Mrthenoronha, mwchristian95, MrFossy, BranndyBottle, JoelMcDaniel, khenshom, ramattahatta,
-RatBird, Anthousai and lovretta.
+RatBird, Anthousai, lovretta, craigsmith, wjauch, overmedium, Henaway, C-V and szegvari.
 
 ## Scanned beach debris: `public/models/debris/`
 

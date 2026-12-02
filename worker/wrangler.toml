@@ -1,0 +1,15 @@
+# Wake Splash online leaderboard (see README.md "Online leaderboard")
+#   npx wrangler deploy           (from this folder)
+name = "wakesplash-leaderboard"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+routes = [ { pattern = "wakesplash-api.camberdad.com", custom_domain = true } ]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wakesplash-leaderboard"
+database_id = "50313f36-c91d-4373-ae76-f765e91f0bf2"
+
+[observability]
+enabled = true

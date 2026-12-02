@@ -32,7 +32,7 @@ export const VEHICLES = {
 		mass: 395, hp: 90, topSpeed: 50, launch: 0.62, propulsion: 'jet', steer: 0.42, grip: 1.0, lean: 24, stability: 1.0, turn: { g: 1.2, r: 1.5 },
 		hull: { L: 3.05, B: 1.18, sheerY0: 0.34, sheerYm: 0.37, sheerY1: 0.62, keelY: - 0.26, deadrise0: 18, deadrise1: 34, stemY: 0.38, flare: 2.4, sternRound: 0.06, crease: 0.016, chineFrac0: 0.78, chineLip: 0.022 },
 		livery: { a: 0xf2f4f5, b: 0x14a3e0, c: 0x0b2d52, d: 0x1a1d22, style: 1, gloss: 1 },
-		sound: { kind: 'pwc', pitch: 0.95, cyl: 3 }, seats: 3,
+		sound: { kind: 'ski2s', pitch: 0.95, cyl: 2 }, seats: 3,
 	},
 	fury: {
 		name: 'Fury SX-R 160', maker: 'Kestrel', class: 'pwc-pro', type: 'standup', build: 'standup', standUp: true, price: 16500,
@@ -40,7 +40,7 @@ export const VEHICLES = {
 		mass: 290, hp: 160, topSpeed: 62, launch: 0.85, propulsion: 'jet', steer: 0.5, grip: 1.25, lean: 30, stability: 1.6, comY: 0.1, turn: { g: 1.5, r: 2.1 },
 		hull: { L: 2.62, B: 0.78, tMax: 0.38, transomFrac: 0.92, sheerY0: 0.30, sheerYm: 0.32, sheerY1: 0.52, keelY: - 0.22, deadrise0: 20, deadrise1: 36, stemY: 0.32, chineFrac0: 0.76, bowPow: 2.4, flare: 2.4, sternRound: 0.06, crease: 0.016, chineLip: 0.02 },
 		livery: { a: 0x15171a, b: 0x9dff2e, c: 0xf5f5f5, d: 0x15171a, style: 2, gloss: 1 },
-		sound: { kind: 'pwc', pitch: 1.2, cyl: 2 }, seats: 1,
+		sound: { kind: 'ski2b', pitch: 1.2, cyl: 2 }, seats: 1,
 	},
 	riptide: {
 		name: 'Riptide 230 SC', maker: 'Aquila', class: 'pwc-pro', type: 'pwc', build: 'pwc', price: 19800,
@@ -48,7 +48,7 @@ export const VEHICLES = {
 		mass: 440, hp: 230, topSpeed: 67, launch: 0.82, propulsion: 'jet', steer: 0.42, grip: 1.12, lean: 26, stability: 1.0, turn: { g: 1.35, r: 1.7 },
 		hull: { L: 3.38, B: 1.24, sheerY0: 0.36, sheerYm: 0.4, sheerY1: 0.66, keelY: - 0.28, deadrise0: 22, deadrise1: 38, flare: 2.4, sternRound: 0.06, crease: 0.016, chineFrac0: 0.78, chineLip: 0.022 },
 		livery: { a: 0xd71920, b: 0x111111, c: 0xf2f2f2, d: 0x111214, style: 1, gloss: 1 },
-		sound: { kind: 'pwc', pitch: 1.05, cyl: 3 }, seats: 3,
+		sound: { kind: 'ski4sc', pitch: 1.05, cyl: 3 }, seats: 3,
 	},
 	hydra: {
 		name: 'Hydra RXP-325', maker: 'Aquila', class: 'pwc-pro', type: 'pwc', build: 'pwc', price: 27500,
@@ -56,7 +56,7 @@ export const VEHICLES = {
 		mass: 455, hp: 325, topSpeed: 72, launch: 0.95, propulsion: 'jet', steer: 0.44, grip: 1.22, lean: 28, stability: 1.05, turn: { g: 1.45, r: 1.7 },
 		hull: { L: 3.42, B: 1.26, sheerY0: 0.35, sheerYm: 0.39, sheerY1: 0.64, keelY: - 0.29, deadrise0: 23, deadrise1: 40, bowPow: 2.4, flare: 2.4, sternRound: 0.06, crease: 0.016, chineFrac0: 0.78, chineLip: 0.022 },
 		livery: { a: 0x101216, b: 0xffd400, c: 0xff4a1a, d: 0x0c0d10, style: 3, gloss: 1 },
-		sound: { kind: 'pwc', pitch: 1.12, cyl: 3 }, seats: 2,
+		sound: { kind: 'ski4sc', pitch: 1.12, cyl: 3 }, seats: 2,
 	},
 
 	// ---------------------------------------------------------------- sport boats

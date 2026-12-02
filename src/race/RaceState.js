@@ -1,12 +1,14 @@
 import { VEHICLES } from './Vehicles.js';
-import { UPGRADES, defaultUpgrades, upgradeCost } from './Upgrades.js';
+import { UPGRADES, defaultUpgrades, upgradeCost, upgradeAllowed } from './Upgrades.js';
 import { rankFor, CLASS_REP } from './Events.js';
 
 // The career save: money, the garage (each craft's own upgrades and paint), the craft in use, event
 // results, lap records, your rank (reputation), your racing rating, stats by class and your recent races.
 // Kept in localStorage (it never leaves the browser), written after every change, with the previous
 // save kept as a backup (a damaged save falls back to it). exportCode() / importCode() move a career to
-// another browser or device.
+// another browser or device. online: the career's leaderboard identity (an id and a secret, made here; the
+// save code carries it, so a career moved to another device keeps its place on the board) and whether
+// you have joined the online leaderboard (src/race/Leaderboard.js).
 
 const KEY = 'wakesplash.save.v1';
 const BACKUP = KEY + '.bak';
@@ -25,6 +27,19 @@ function storage() {
 		return null;
 
 	}
+
+}
+
+// a new leaderboard identity: a random id, and a secret only this career knows
+export function newIdentity() {
+
+	const c = typeof crypto !== 'undefined' ? crypto : null;
+	const bytes = new Uint8Array( 16 );
+	if ( c && c.getRandomValues ) c.getRandomValues( bytes );
+	else for ( let i = 0; i < 16; i ++ ) bytes[ i ] = Math.floor( Math.random() * 256 );
+	const hex = [ ...bytes ].map( ( b ) => b.toString( 16 ).padStart( 2, '0' ) ).join( '' );
+	const id = c && c.randomUUID ? c.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace( /x/g, () => Math.floor( Math.random() * 16 ).toString( 16 ) );
+	return { id, secret: hex, joined: false };
 
 }
 
@@ -61,6 +76,7 @@ export class RaceState {
 		this.settings = { units: 'mph', camera: 'chase', difficulty: 'normal' };
 		this.created = Date.now();
 		this.lastSaved = 0;
+		this.online = newIdentity();
 
 	}
 
@@ -138,6 +154,8 @@ export class RaceState {
 		this.settings = { ...this.settings, ...( d.settings || {} ) };
 		this.created = d.created || Date.now();
 		this.lastSaved = d.lastSaved || 0;
+		const o = d.online;
+		if ( o && /^[0-9a-f-]{36}$/.test( o.id ) && /^[0-9a-f]{32,64}$/.test( o.secret ) ) this.online = { id: o.id, secret: o.secret, joined: !! o.joined };
 		return this;
 
 	}
@@ -148,7 +166,7 @@ export class RaceState {
 			v: 2, money: this.money, garage: this.garage, selected: this.selected, name: this.name, number: this.number,
 			rep: this.rep, events: this.events, records: this.records, stats: this.stats, byClass: this.byClass,
 			history: this.history, rating: this.rating, peakRating: this.peakRating, settings: this.settings,
-			created: this.created, lastSaved: this.lastSaved,
+			created: this.created, lastSaved: this.lastSaved, online: this.online,
 		};
 
 	}
@@ -267,6 +285,7 @@ export class RaceState {
 
 		const g = this.garage[ id ];
 		if ( ! g ) return null;
+		if ( ! upgradeAllowed( id, key ) ) return null;
 		const lv = ( g.upgrades[ key ] | 0 ) + 1;
 		const L = UPGRADES[ key ].levels[ lv ];
 		return L ? { lv, label: L.label, cost: upgradeCost( id, key, lv ) } : null;

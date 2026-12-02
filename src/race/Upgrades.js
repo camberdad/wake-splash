@@ -3,6 +3,9 @@ import { VEHICLES } from './Vehicles.js';
 // Performance parts, fitted per vehicle (each craft in your garage has its own). Levels 0 = stock.
 //
 //   engine      power (hp x)                       the top speed goes with the cube root of the power
+//   turbo       more power once it spools: boost    a turbo builds boost with the exhaust flow after a lag
+//               builds after a lag (the physics)    and dumps it through a blow-off valve when you lift;
+//                                                   not for a gas turbine
 //   propulsion  impeller / prop: launch thrust and  a stainless impeller, a race-pitch prop, a ported pump
 //               a little efficiency
 //   hull        weight, drag, grip                  ride plate and sponsons on a ski; strakes, pad and weight
@@ -19,8 +22,18 @@ export const UPGRADES = {
 			{ label: 'Stock', power: 1 },
 			{ label: 'Stage 1: ECU flash + intake', power: 1.12, cost: 0.08 },
 			{ label: 'Stage 2: exhaust, cams, big-bore', power: 1.27, cost: 0.17 },
-			{ label: 'Stage 3: race supercharger / turbos', power: 1.46, cost: 0.32 },
+			{ label: 'Stage 3: forged internals, race cams', power: 1.46, cost: 0.32 },
 			{ label: 'Stage 4: blueprinted race block', power: 1.7, cost: 0.55 },
+		],
+	},
+	turbo: {
+		name: 'Turbo', icon: 'turbo',
+		// power: at full boost; lag: seconds to build it (a big single is slow, twins are quick)
+		levels: [
+			{ label: 'None', power: 1, lag: 0 },
+			{ label: 'Street turbo kit', power: 1.1, lag: 0.9, cost: 0.07 },
+			{ label: 'Big single race turbo', power: 1.21, lag: 1.25, cost: 0.15 },
+			{ label: 'Twin turbos', power: 1.3, lag: 0.7, cost: 0.27 },
 		],
 	},
 	propulsion: {
@@ -60,11 +73,19 @@ export const UPGRADES = {
 	},
 };
 
-export const UPGRADE_ORDER = [ 'engine', 'propulsion', 'hull', 'steering', 'nitrous' ];
+export const UPGRADE_ORDER = [ 'engine', 'turbo', 'propulsion', 'hull', 'steering', 'nitrous' ];
 
 export function defaultUpgrades() {
 
-	return { engine: 0, propulsion: 0, hull: 0, steering: 0, nitrous: 0 };
+	return { engine: 0, turbo: 0, propulsion: 0, hull: 0, steering: 0, nitrous: 0 };
+
+}
+
+// can vehicle `id` take upgrade line `key` (a gas turbine has no turbo to fit)
+export function upgradeAllowed( id, key ) {
+
+	const def = VEHICLES[ id ];
+	return ! ( key === 'turbo' && def && def.sound && def.sound.kind === 'turbine' );
 
 }
 
@@ -89,12 +110,15 @@ export function craftStats( id, u = defaultUpgrades() ) {
 	const h = UPGRADES.hull.levels[ u.hull | 0 ] || UPGRADES.hull.levels[ 0 ];
 	const s = UPGRADES.steering.levels[ u.steering | 0 ] || UPGRADES.steering.levels[ 0 ];
 	const n = UPGRADES.nitrous.levels[ u.nitrous | 0 ] || UPGRADES.nitrous.levels[ 0 ];
+	const tl = upgradeAllowed( id, 'turbo' ) ? u.turbo | 0 : 0;
+	const t = UPGRADES.turbo.levels[ tl ] || UPGRADES.turbo.levels[ 0 ];
 	// the rider / crew stay; the hull package takes weight off the boat
 	const crew = def.type === 'boat' ? 90 * ( def.crew || 1 ) : 85;
 	const mass = ( def.mass - crew ) * h.mass + crew;
 	// effective power at the water (the drag is calibrated against the stock figure: see CraftController)
 	const stockPower = def.hp * 745.7 * 0.5;
-	const power = stockPower * e.power * p.eff;
+	// (with the turbo at full boost: the physics takes it away while the boost builds)
+	const power = stockPower * e.power * t.power * p.eff;
 	// the drag is calibrated with the stock mass, power and top speed; mass and drag changes act on it
 	const dragMul = h.drag * Math.pow( def.mass / mass, 0.35 );
 	return {
@@ -102,8 +126,9 @@ export function craftStats( id, u = defaultUpgrades() ) {
 		launch: def.launch * p.launch * Math.sqrt( e.power ) * ( def.mass / mass ),
 		dragMul, gripMul: h.grip, steerMul: s.steer,
 		boostMul: n.boost, bottle: n.bottle,
+		turbo: { lv: tl, power: t.power, lag: t.lag },
 		// estimated top speed (mph) on flat water, for the shop's stat bars
-		topMph: def.topSpeed * Math.cbrt( e.power * p.eff * dragMul ),
+		topMph: def.topSpeed * Math.cbrt( e.power * t.power * p.eff * dragMul ),
 	};
 
 }

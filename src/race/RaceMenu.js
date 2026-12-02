@@ -1,7 +1,7 @@
 import { VEHICLES, VEHICLE_ORDER, CLASSES, LIVERY_STYLES, PAINT_SWATCHES } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { EVENTS, FORMATS, RANKS, rankFor } from './Events.js';
-import { UPGRADES, UPGRADE_ORDER, craftStats, statBars } from './Upgrades.js';
+import { UPGRADES, UPGRADE_ORDER, craftStats, statBars, upgradeAllowed } from './Upgrades.js';
 import { fmt, ordinal } from './RaceGame.js';
 import { VERSION } from '../version.js';
 
@@ -149,6 +149,7 @@ export class RaceMenu {
 			this.btn( '<b>Dealership</b><span>Buy, or test ride any craft for free</span>', 'big', () => this.show( 'dealer' ) ),
 			this.btn( '<b>Free Ride</b><span>Take your craft out on the water</span>', 'big', () => g.freeRide() ),
 			this.btn( '<b>Career Stats</b><span>Your rank, rating, records and races</span>', 'big', () => this.show( 'stats' ) ),
+			this.btn( '<b>Leaderboard</b><span>Compare ranks and lap times online</span>', 'big', () => this.show( 'leaderboard' ) ),
 			this.btn( '<b>Settings</b><span>Difficulty, sound, graphics, save backup</span>', 'big', () => this.show( 'settings' ) ),
 		);
 		left.append( nav );
@@ -162,6 +163,8 @@ export class RaceMenu {
 
 			st.name = e.target.value.trim().slice( 0, 16 );
 			st.save();
+			// on the leaderboard: the new name goes up with it
+			if ( g.board.joined ) g.board.submit().catch( ( err ) => this.toast( err.message ) );
 
 		} );
 		prof.querySelector( '.ws-in-num' ).addEventListener( 'change', ( e ) => {
@@ -444,7 +447,7 @@ export class RaceMenu {
 				// what it does to the stat bars
 				const after = { ...gar.upgrades, [ key ]: next.lv };
 				const a = statBars( id, gar.upgrades ), b = statBars( id, after );
-				const gain = key === 'engine' || key === 'propulsion' ? `+${ ( b.topMph - a.topMph ).toFixed( 1 ) } mph` : key === 'hull' ? 'grip + weight' : key === 'steering' ? 'turn rate' : `${ craftStats( id, after ).bottle }s boost`;
+				const gain = key === 'engine' || key === 'propulsion' ? `+${ ( b.topMph - a.topMph ).toFixed( 1 ) } mph` : key === 'turbo' ? `+${ ( b.topMph - a.topMph ).toFixed( 1 ) } mph on boost` : key === 'hull' ? 'grip + weight' : key === 'steering' ? 'turn rate' : `${ craftStats( id, after ).bottle }s boost`;
 				const buy = this.btn( `<b>${ next.label }</b><span>${ money( next.cost ) } · ${ gain }</span>`, 'buy' + ( st.money < next.cost ? ' poor' : '' ), () => {
 
 					if ( st.money < next.cost ) return this.toast( 'Not enough money' );
@@ -455,7 +458,7 @@ export class RaceMenu {
 				} );
 				row.append( buy );
 
-			} else row.append( h( 'div', 'ws-maxed', 'MAXED' ) );
+			} else row.append( h( 'div', 'ws-maxed', upgradeAllowed( id, key ) ? 'MAXED' : 'N/A · turbine' ) );
 			panel.append( row );
 
 		}
@@ -795,6 +798,170 @@ export class RaceMenu {
 
 	}
 
+	// the results' leaderboard line: posting, your new place, or an invitation to join
+	boardUpdate( R, el = null ) {
+
+		const host = el || ( this.screen === 'results' && this.screenEl.querySelector( '.ws-res-saved' ) );
+		if ( ! host ) return;
+		const span = host.querySelector( '.ws-res-board' );
+		const B = R.board;
+		if ( ! B ) {
+
+			if ( ! this.game.board.joined && ! host.querySelector( '.ws-res-join' ) ) host.append( this.btn( 'Join the online leaderboard', 'chip ws-res-join', () => this.show( 'leaderboard' ) ) );
+			span.textContent = '';
+
+		} else if ( B.pending ) span.textContent = ' · posting to the leaderboard…';
+		else if ( B.error ) span.textContent = ` · leaderboard: ${ B.error }`;
+		else span.innerHTML = ` · leaderboard <b>#${ B.position }</b> of ${ B.total }`;
+
+	}
+
+	// ---------------------------------------------------------------- leaderboard
+
+	screen_leaderboard( el ) {
+
+		const st = this.state, board = this.game.board;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Leaderboard' ) );
+		el.append( head );
+		const wrap = h( 'div', 'ws-lb' );
+		// joining: a racer name, and what goes up
+		const join = h( 'div', 'ws-lb-join ws-glass' );
+		if ( board.joined ) {
+
+			join.innerHTML = `<div><div class="ws-card-kicker">Online</div><p>Racing as <b>${ esc( st.name ) }</b> #${ st.number }. Your entry updates after every race, and moves with your save code to other devices.</p></div>`;
+			join.append( this.btn( 'Leave the board', 'chip', () => {
+
+				board.leave();
+				this.toast( 'You’ve left the leaderboard. Your entry stays as it was; rejoin any time.' );
+				this.show( 'leaderboard' );
+
+			} ) );
+
+		} else {
+
+			join.innerHTML = `<div><div class="ws-card-kicker">Join the online leaderboard</div><p>Pick a racer name. It posts your name, number, rank, rating, race stats and best laps. Nothing personal is sent.</p></div>
+				<div class="ws-lb-form"><input class="ws-lb-name" maxlength="16" placeholder="Racer name" value="${ esc( st.name ) }"/></div>`;
+			const input = join.querySelector( '.ws-lb-name' );
+			const go = this.btn( 'Join', 'chip on', async () => {
+
+				go.disabled = true;
+				try {
+
+					const r = await board.join( input.value );
+					this.toast( `You’re on the board: #${ r.position } of ${ r.total }` );
+					if ( this.screen === 'leaderboard' ) this.show( 'leaderboard' );
+
+				} catch ( e ) {
+
+					this.toast( e.message );
+					go.disabled = false;
+
+				}
+
+			} );
+			input.addEventListener( 'keydown', ( e ) => {
+
+				e.stopPropagation();
+				if ( e.key === 'Enter' ) go.click();
+
+			} );
+			join.querySelector( '.ws-lb-form' ).append( go );
+
+		}
+
+		wrap.append( join );
+		// the boards
+		const tabs = h( 'div', 'ws-tabs small' );
+		const TABS = [ [ 'rating', 'Rating' ], [ 'rep', 'Reputation' ], [ 'laps', 'Lap times' ] ];
+		if ( ! this.lbTab ) this.lbTab = 'rating';
+		for ( const [ k, name ] of TABS ) tabs.append( this.btn( name, 'tab' + ( k === this.lbTab ? ' on' : '' ), () => {
+
+			this.lbTab = k;
+			this.show( 'leaderboard' );
+
+		} ) );
+		tabs.append( this.btn( '↻ Refresh', 'tab', () => this.show( 'leaderboard' ) ) );
+		wrap.append( tabs );
+		const panel = h( 'div', 'ws-lb-board ws-glass' );
+		panel.innerHTML = '<p class="ws-note">Loading…</p>';
+		wrap.append( panel );
+		el.append( wrap );
+		const token = this._lbToken = ( this._lbToken || 0 ) + 1;
+		const live = () => this.screen === 'leaderboard' && this._lbToken === token;
+		const failed = ( e ) => {
+
+			if ( ! live() ) return;
+			panel.innerHTML = `<p class="ws-note">${ esc( e.message ) }</p>`;
+			panel.append( this.btn( 'Try again', 'chip', () => this.show( 'leaderboard' ) ) );
+
+		};
+
+		const trackName = ( key ) => {
+
+			const [ tr, c ] = key.split( ':' );
+			const [ id, rev ] = tr.split( '@' );
+			return `${ TRACKS[ id ] ? TRACKS[ id ].name : id }${ rev ? ' (reverse)' : '' } · ${ CLASSES[ c ] ? CLASSES[ c ].name : c }`;
+
+		};
+
+		const row = ( r, cols, cls = '' ) => `<div class="ws-lb-row${ cls }${ r.me ? ' me' : '' }"><span class="p">${ r.position }</span><span class="n">${ r.number }</span><span class="nm">${ esc( r.name ) }${ r.me ? ' <em>you</em>' : '' }</span>${ cols.map( ( c ) => `<span>${ c }</span>` ).join( '' ) }</div>`;
+		if ( this.lbTab !== 'laps' ) {
+
+			const by = this.lbTab;
+			board.top( by ).then( ( d ) => {
+
+				if ( ! live() ) return;
+				const hd = `<div class="ws-lb-row hd"><span>#</span><span class="n">No.</span><span>Racer</span><span>Rank</span><span>${ by === 'rep' ? 'Rep' : 'Rating' }</span><span>Races</span><span>Wins</span></div>`;
+				const cols = ( r ) => [ esc( r.rank ), `<b>${ by === 'rep' ? r.rep : r.rating }</b>`, r.races, r.wins ];
+				panel.innerHTML = `<div class="ws-card-kicker">${ by === 'rep' ? 'By reputation' : 'By rating' } · ${ d.total } racer${ d.total === 1 ? '' : 's' }</div>` + ( d.rows.length
+					? hd + d.rows.map( ( r ) => row( r, cols( r ) ) ).join( '' ) + ( d.you ? '<div class="ws-lb-gap">⋯</div>' + row( d.you, cols( d.you ) ) : '' )
+					: '<p class="ws-note">No one on the board yet. Join and race to be the first.</p>' );
+
+			} ).catch( failed );
+
+		} else {
+
+			board.tracks().then( ( d ) => {
+
+				if ( ! live() ) return;
+				const keys = [ ...new Set( [ ...d.tracks.map( ( t ) => t.track ), ...Object.keys( st.records ) ] ) ];
+				if ( ! keys.length ) {
+
+					panel.innerHTML = '<p class="ws-note">No lap times posted yet. Join and race to set the first.</p>';
+					return;
+
+				}
+
+				if ( ! keys.includes( this.lbTrack ) ) this.lbTrack = keys[ 0 ];
+				panel.innerHTML = `<div class="ws-lb-pick"><span class="ws-card-kicker">Course</span><select class="ws-lb-track">${ keys.map( ( k ) => `<option value="${ esc( k ) }"${ k === this.lbTrack ? ' selected' : '' }>${ esc( trackName( k ) ) }</option>` ).join( '' ) }</select></div><div class="ws-lb-laps"><p class="ws-note">Loading…</p></div>`;
+				const list = panel.querySelector( '.ws-lb-laps' );
+				const load = () => board.laps( this.lbTrack ).then( ( L ) => {
+
+					if ( ! live() ) return;
+					const hd = '<div class="ws-lb-row laps hd"><span>#</span><span class="n">No.</span><span>Racer</span><span>Rank</span><span>Best lap</span></div>';
+					const cols = ( r ) => [ esc( r.rank ), `<b>${ fmt( r.time ) }</b>` ];
+					const mine = st.records[ this.lbTrack ];
+					list.innerHTML = ( L.rows.length
+						? hd + L.rows.map( ( r ) => row( r, cols( r ), ' laps' ) ).join( '' ) + ( L.you ? '<div class="ws-lb-gap">⋯</div>' + row( L.you, cols( L.you ), ' laps' ) : '' )
+						: '<p class="ws-note">No one has posted a lap here yet.</p>' ) + ( mine && ! board.joined ? `<p class="ws-note">Your best here: <b>${ fmt( mine ) }</b>. Join to post it.</p>` : '' );
+
+				} ).catch( failed );
+				panel.querySelector( '.ws-lb-track' ).addEventListener( 'change', ( e ) => {
+
+					this.lbTrack = e.target.value;
+					list.innerHTML = '<p class="ws-note">Loading…</p>';
+					load();
+
+				} );
+				load();
+
+			} ).catch( failed );
+
+		}
+
+	}
+
 	// ---------------------------------------------------------------- pause
 
 	screen_pause( el ) {
@@ -856,7 +1023,9 @@ export class RaceMenu {
 			${ trial ? '' : `<span>Rating <b>${ this.state.rating }</b> <small class="${ ( R.ratingDelta || 0 ) >= 0 ? 'up' : 'down' }">${ ( R.ratingDelta || 0 ) >= 0 ? '+' : '' }${ R.ratingDelta || 0 }</small></span>` }`;
 		box.append( sum );
 		if ( R.rankUp ) box.append( h( 'div', 'ws-rankup', `<span>Rank up!</span><b style="color:${ R.rankUp.color }">${ R.rankUp.name }</b><small>New events are open in the career.</small>` ) );
-		box.append( h( 'div', 'ws-res-saved', '✓ Career saved' ) );
+		const saved = h( 'div', 'ws-res-saved', '✓ Career saved<span class="ws-res-board"></span>' );
+		box.append( saved );
+		this.boardUpdate( R, saved );
 		const act = h( 'div', 'ws-res-act' );
 		act.append( this.btn( 'Continue', 'primary', () => g.toMenu() ) );
 		act.append( this.btn( `Race again · ${ money( ev ? ev.entry : 0 ) }`, 'ghost', async () => {

@@ -82,6 +82,7 @@ export class CraftController {
 		this.moored = false;
 		this.hold = false; // engine runs, no drive (the start line)
 		this.boost = 0; // 0..1 nitrous
+		this.turbo = 0; this.bovCount = 0; this.bovAmt = 0; // turbo boost 0..1, blow-off valve events
 		this.speed = 0; this.forwardSpeed = 0; this.thrust = 0;
 		this.wetFraction = 0; this.immersion = 1; this.airTime = 0; this.airborne = false;
 		this.slam = 0; this.onSlam = null; this.onLand = null;
@@ -437,6 +438,25 @@ export class CraftController {
 		}
 
 		this.limiting = this.limitT > 0.02;
+		// the turbo: boost builds with the exhaust flow (rpm under throttle) after the turbo's lag, and a
+		// lift dumps it through the blow-off valve (bovCount ticks: the sound listens for it)
+		const tb = this.stats && this.stats.turbo;
+		if ( tb && tb.lv > 0 ) {
+
+			const want = lever * sstep( this.rpm, 0.3, 0.85 );
+			const tauB = want > this.turbo ? tb.lag : 0.14;
+			this.turbo += ( want - this.turbo ) * ( 1 - Math.exp( - dt / tauB ) );
+			if ( lever > 0.6 && this.turbo > 0.22 ) this._bovArmed = true;
+			if ( this._bovArmed && lever < 0.3 ) {
+
+				this._bovArmed = false;
+				this.bovAmt = this.turbo;
+				this.bovCount ++;
+
+			}
+
+		} else this.turbo = 0;
+
 		// load: the thrust it is making against what it could (and a jolt on landing)
 		const load = this.T0 > 0 ? Math.min( 1, Math.abs( this.thrust ) / ( this.T0 * 0.6 ) ) : 0;
 		this.load = ( this.load || 0 ) + ( Math.max( load * inWater, lever * 0.15 ) - ( this.load || 0 ) ) * ( 1 - Math.exp( - dt / 0.12 ) );
@@ -583,7 +603,10 @@ export class CraftController {
 		const dir = this.driven && ! this.hold ? Math.sign( this.throttle ) : 0;
 		const n = Math.min( 1, this.spool || 0 ) * ( this.driven && Math.abs( this.throttle ) > 0.02 ? 1 : 0 );
 		const boost = 1 + this.boost * ( st.boostMul || 0.35 );
-		const P = st.power * boost * Math.min( 1, n * n * 1.1 );
+		// (the stats' power is at full boost: off boost a turbo engine makes its own)
+		const tb = st.turbo;
+		const turboK = tb && tb.lv > 0 ? ( 1 + ( tb.power - 1 ) * this.turbo ) / tb.power : 1;
+		const P = st.power * boost * turboK * Math.min( 1, n * n * 1.1 );
 		let thrust = 0;
 		if ( dir > 0 ) thrust = Math.min( this.T0 * trimLaunch * boost * n, P / Math.max( 0.5, u ) );
 		else if ( dir < 0 ) thrust = - this.T0 * 0.55 * n; // reverse / the reverse bucket: brakes at speed

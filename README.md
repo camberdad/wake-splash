@@ -47,28 +47,36 @@ pushing water: stay on the throttle through a turn.
   4.8 km Island Grand Prix, three open-water sprints and the Harbour Drag Strip.
 - **Dealership:** 11 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane. Preview any craft in the
   water and take it for a free test ride before you buy.
-- **Garage:** five upgrade lines per craft (engine, propulsion, hull & handling, steering, nitrous), and a
+- **Garage:** six upgrade lines per craft (engine, turbo, propulsion, hull & handling, steering, nitrous), and a
   paint shop (four colours, six graphics styles, gloss / metal flake / satin, your race number).
 - **Free ride:** take any craft you own anywhere on the water.
 - **Career stats:** a skill rating (it rises when you beat strong fields), results by class, lap records and
   recent races. The career saves in the browser after every race, with a backup copy; Settings can copy
   it as a save code to carry it to another browser or device.
+- **Online leaderboard** (opt-in): join with a racer name and your rating, reputation, race stats and best lap
+  on each course post after every race; compare by rating, reputation or lap times on any course. Your entry
+  belongs to your career (an id and secret kept in the save), so it moves with a save code. The numbers are
+  the browser's own word (checked for sense, not proven), and leaving the board stops posting.
+- **Engine sound** (`src/race/EngineSound.js`): seven engine families, each recorded engines played as
+  overlapping grains under synthesised layers (firing pulses, a distorted exhaust growl, the jet pump,
+  supercharger or gear whine), driven by rpm, load, airtime and the rev limiter. Bolt on a turbo in the garage
+  and you hear it spool and whistle, and the blow-off valve when you lift.
 
 ### The craft
 
-| Craft | Class | Power | Stock top speed |
-|---|---|---|---|
-| Kestrel Sea Sprite 90 | Rec Ski | 90 hp jet | 50 mph |
-| Kestrel Fury SX-R 160 (stand-up) | Pro Ski | 160 hp jet | 62 mph |
-| Aquila Riptide 230 SC | Pro Ski | 230 hp jet | 67 mph |
-| Aquila Hydra RXP-325 | Pro Ski | 325 hp jet | 72 mph |
-| Stratos Bass Bullet 21 | Sport Boat | 250 hp outboard | 76 mph |
-| WaveCutter 38 (from Water Wars) | Sport Boat | 760 hp sterndrive | 82 mph |
-| Cigarra Apex 39 Offshore | Offshore | 2 x 1,100 hp sterndrives | 108 mph |
-| Marauder Twin Fang 42 Cat | Offshore | 2 x 1,350 hp surface drives | 138 mph |
-| Hydrodyne Thunderbolt U-1 | Unlimited | 3,000 hp turbine | 168 mph |
-| Old Faithful (Water Wars' lobster boat) | Classic | 480 hp diesel | 34 mph |
-| Sportfisher 44 (from Water Wars) | Classic | 1,800 hp diesels | 46 mph |
+| Craft | Class | Power | Stock top speed | Engine sound |
+|---|---|---|---|---|
+| Kestrel Sea Sprite 90 | Rec Ski | 90 hp jet | 50 mph | small two-stroke |
+| Kestrel Fury SX-R 160 (stand-up) | Pro Ski | 160 hp jet | 62 mph | big-bore two-stroke |
+| Aquila Riptide 230 SC | Pro Ski | 230 hp jet | 67 mph | supercharged four-stroke |
+| Aquila Hydra RXP-325 | Pro Ski | 325 hp jet | 72 mph | supercharged four-stroke |
+| Stratos Bass Bullet 21 | Sport Boat | 250 hp outboard | 76 mph | V6 outboard |
+| WaveCutter 38 (from Water Wars) | Sport Boat | 760 hp sterndrive | 82 mph | V8 |
+| Cigarra Apex 39 Offshore | Offshore | 2 x 1,100 hp sterndrives | 108 mph | V8s |
+| Marauder Twin Fang 42 Cat | Offshore | 2 x 1,350 hp surface drives | 138 mph | V8s |
+| Hydrodyne Thunderbolt U-1 | Unlimited | 3,000 hp turbine | 168 mph | gas turbine (no turbo option) |
+| Old Faithful (Water Wars' lobster boat) | Classic | 480 hp diesel | 34 mph | diesel |
+| Sportfisher 44 (from Water Wars) | Classic | 1,800 hp diesels | 46 mph | diesels |
 
 The makers are fictional. The new craft are procedural models (`src/race/craft/`): each hull is drawn from
 parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footprint and its spray contacts.
@@ -82,6 +90,8 @@ parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footpri
 | Vehicles, upgrades, career events | `src/race/Vehicles.js`, `Upgrades.js`, `Events.js` |
 | Courses, buoys, AI | `src/race/Course.js`, `CourseView.js`, `Tracks.js`, `AIRacer.js` |
 | Race flow, camera, HUD, menus, audio, save | `src/race/RaceGame.js`, `RaceCamera.js`, `RaceHUD.js`, `RaceMenu.js`, `RaceAudio.js`, `RaceState.js` |
+| Engine voices (granular recordings + synth layers, turbo, blow-off) | `src/race/EngineSound.js`; the loops are rebuilt by `tools/audio/build-engine.mjs` |
+| Online leaderboard: the client, and the Cloudflare Worker + D1 database | `src/race/Leaderboard.js`, `worker/` |
 | The world (ocean, sky, island, wake, spray, post) | everything else, from Water Wars |
 
 Tests (no GPU): `npm test` builds every craft, runs flat-water trials of each one's physics (top speed, 0–30
@@ -104,6 +114,23 @@ folder or subdomain. Upload the contents of `dist/` to any static host, then poi
 Serve `index.html` and `version.json` without long caching (the game checks `version.json` and reloads
 itself into a new release); the files in `assets/` are content-hashed and can be cached for ever. Bump the
 `version` in `package.json` with each release.
+
+### The leaderboard API (`worker/`)
+
+A Cloudflare Worker with a D1 database, served at `https://wakesplash-api.camberdad.com` (the game's
+default; build with `VITE_LEADERBOARD_URL=...` to point it elsewhere). It accepts requests from
+`wakesplash.camberdad.com` and localhost. To set it up in another Cloudflare account:
+
+```
+cd worker
+npx wrangler d1 create wakesplash-leaderboard        # put the database_id in wrangler.toml
+npx wrangler d1 execute wakesplash-leaderboard --remote --file=schema.sql
+npx wrangler deploy                                  # the custom domain route is in wrangler.toml
+```
+
+Endpoints: `POST /v1/submit`, `GET /v1/top?by=rating|rep`, `GET /v1/laps?track=<track:class>`,
+`GET /v1/tracks`, `GET /v1/health`. Only the SHA-256 of each career's secret is stored; submits are
+rate-limited to one per 4 s per career and names pass a filter.
 
 ## Credits
 
