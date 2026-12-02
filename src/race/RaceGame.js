@@ -7,6 +7,7 @@ import { Leaderboard } from './Leaderboard.js';
 import { craftStats, defaultUpgrades, UPGRADE_ORDER, UPGRADES } from './Upgrades.js';
 import { buildCraftAsset } from './craft/CraftFactory.js';
 import { applyLivery } from './craft/CraftMaterial.js';
+import { turnModel } from './Turning.js';
 import { CoursePath } from './Course.js';
 import { CourseView } from './CourseView.js';
 import { AIRacer } from './AIRacer.js';
@@ -314,12 +315,12 @@ export class RaceGame {
 		p.progress = p.s;
 		const laps = ! path.loop ? 1 : ( ev.laps || track.laps );
 		const myStats = craftStats( id, st.craft( id ).upgrades );
-		const turnG = ( ( VEHICLES[ id ].turn || {} ).g || 1.2 ) * myStats.gripMul;
+		const turn = turnModel( VEHICLES[ id ], myStats );
 		this.race = {
 			ev, path, track, format, laps, phase: 'intro', t: 0, time: 0, lapStart: 0,
 			racers: [ p, ...this.ai.filter( ( r ) => r.active ) ], results: null, quick,
 			grid, finishAt: null, elimRound: 0,
-			targets: format === 'timetrial' ? trialTargets( path, laps, myStats.topMph, turnG ) : null,
+			targets: format === 'timetrial' ? trialTargets( path, laps, myStats.topMph, turn ) : null,
 		};
 		// the entry fee, once the race is set up
 		if ( ! quick ) {

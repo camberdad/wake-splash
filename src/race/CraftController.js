@@ -1,5 +1,6 @@
 import * as THREE from '../engine/index.js';
 import { WORLD } from '../world/WorldLayout.js';
+import { turnModel, yawLimit } from './Turning.js';
 
 // Rigid-body physics of a planing race craft (jet ski or race boat) on the simulated ocean.
 //
@@ -14,10 +15,14 @@ import { WORLD } from '../world/WorldLayout.js';
 //    the drag coefficient is calibrated from the craft's stock top speed and power, so upgrades change
 //    the top speed with the cube root of the power, as they would;
 //  * thrust: power-limited, min( static thrust, P / u ); a jet pump loses it when the intake leaves the
-//    water, a prop when it ventilates. Steering is thrust vectoring (the nozzle / the outboard swings),
-//    plus the lower unit or rudder as a lifting surface; a jet ski with no throttle barely steers
-//    (off-throttle assist only), as on the real thing. Speed-sensitive steering at speed.
-//  * the hull's lateral lift and cross-flow drag along its length (carving, drift, the turning circle);
+//    water, a prop when it ventilates. It pushes at the stern, along the nozzle / drive, which swings
+//    with the wheel: the side force out there is what turns the craft (there is no steering torque);
+//  * steering authority: a jet steers with its throttle (the pump's flow), off it only the hull's own
+//    little bite; a drive or rudder steers with the prop's wash and with the water speed;
+//  * anisotropic drag: little along the hull, a lot across it (the keel and chines: the hull cuts the
+//    water and carves), acting a little aft of the centre of mass, so it tracks straight;
+//  * resistance to yaw growing with the water speed (it stops turning when the wheel is let go), sized
+//    so the steering force gives each craft its turning (Turning.js);
 //  * trim (boats and skis with trim): up for top speed, down for the hole shot and grip;
 //  * a stabiliser toward the wave surface (it can't capsize), weak in the air;
 //  * reverse / the reverse bucket brakes at speed;
@@ -35,6 +40,7 @@ const RHO = 1025;
 const GRAV = 9.81;
 const DEG = Math.PI / 180;
 const MAX_SAMPLES = 40;
+const ADDED_SWAY = 1.4; // the water carried along sideways: the mass a side force has to move
 const sstep = THREE.MathUtils.smoothstep;
 const clamp = THREE.MathUtils.clamp;
 
@@ -129,28 +135,17 @@ export class CraftController {
 
 		// heave damping per m^2 of sample area: ~0.5 of critical for the whole waterplane
 		this.heaveC = 2 * 0.5 * Math.sqrt( RHO * GRAV * areaSum * m ) / Math.max( 0.1, areaSum );
-		// turning: the most lateral g the hull holds, and the yaw rate at low speed (rad/s)
-		const turn = def.turn || ( def.type === 'boat' ? { g: 0.8, r: 0.8 } : def.standUp ? { g: 1.6, r: 2.1 } : { g: 1.35, r: 1.7 } );
-		this.turnG = turn.g * ( stats.gripMul || 1 );
-		this.turnR = turn.r * ( stats.steerMul || 1 );
+		// turning: the yaw rate at low speed (rad/s), the lateral g at top speed
+		this.turn = turnModel( def, stats );
+		this.turnG = this.turn.g;
+		this.turnR = this.turn.r;
 		// centre of mass over the centre of buoyancy, raised by the rider / crew and the deck
 		const cob = lines.centerOfBuoyancy;
 		this.com = new THREE.Vector3( 0, def.comY ?? ( def.type === 'boat' ? 0.25 : 0.32 ), cob.z + ( def.comZ || 0 ) );
 		this.inertia = new THREE.Vector3( m * ( 0.26 * L ) ** 2, m * ( 0.28 * L ) ** 2, m * ( 0.36 * B ) ** 2 );
-		// lateral stations along the hull: (z, lateral area), laid out about the centre of mass with the
-		// centre of lateral resistance aft of it (the keel, the pump / drive, the aft hull that stays in the
-		// water on the plane): the craft is directionally stable and tracks straight
+		// the hull's lateral area (the keel, the chines, the drive)
 		const dl = ( def.type === 'boat' ? 0.16 : 0.13 ) * Math.sqrt( L / 3.3 );
-		this.stations = [];
-		const NST = 7;
-		for ( let i = 0; i < NST; i ++ ) {
-
-			const t = ( i + 0.5 ) / NST;
-			const z = clamp( this.com.z + L * ( - 0.42 + 0.74 * t ), lines.zAft + 0.05, lines.zBow - 0.05 );
-			const w = 1.25 - 0.95 * t * t;
-			this.stations.push( [ z, dl * L / NST * w ] );
-
-		}
+		this.latArea = dl * L * 0.93;
 
 		// propulsion
 		this.nozzle = this.model.propeller;
@@ -167,7 +162,17 @@ export class CraftController {
 		this.subCap = Math.max( 0.4, ( lines.sheerY( 0.4 ) - lines.keelY( 0.4 ) ) * 1.3 );
 		this.hullK = { length: L / 8.2, beam: B / 3 };
 		// steering
-		this.steerMax = def.steer * ( stats.steerMul || 1 );
+		this.steerMax = Math.min( 0.7, def.steer * ( stats.steerMul || 1 ) );
+		// the stern's side force at full lock and full authority: the jet's (or the prop wash's and the
+		// rudder's) momentum turned through the nozzle's swing
+		const jet = def.propulsion === 'jet';
+		this.sternArm = Math.max( 0.3 * L, this.com.z - this.nozzle.z );
+		this.steerF = this.T0 * ( jet ? 2.4 : 2.6 ) * Math.sin( this.steerMax );
+		// the resistance to yaw that balances it at the craft's yaw rates: part of it is the hull's side
+		// force acting a little aft of the centre of mass (clr), the rest the appendages' (yawDrag)
+		const perU = this.steerF / this.turn.A; // x an arm (m): N m per (rad/s) per (m/s)
+		this.clr = Math.min( 0.06 * L, 0.3 * perU * this.sternArm / ( ADDED_SWAY * m ) );
+		this.yawDrag = perU * ( this.sternArm - this.clr ); // x ( u + u0 ), less the clr's part
 		this.grip = def.grip * ( stats.gripMul || 1 );
 		this.wn = def.type === 'boat' ? clamp( 2.6 - L * 0.06, 1.5, 2.4 ) : 3.0; // stabiliser stiffness (rad/s)
 		this.visualLength = L;
@@ -288,7 +293,7 @@ export class CraftController {
 		// a race throttle answers quickly; the steering springs back when let go
 		this.throttle += ( throttle - this.throttle ) * ( 1 - Math.exp( - dt * 7 ) );
 		const back = steer === 0 || Math.sign( steer ) !== Math.sign( this.steer );
-		this.steer += ( steer - this.steer ) * ( 1 - Math.exp( - dt * ( back ? 9 : 5 ) ) );
+		this.steer += ( steer - this.steer ) * ( 1 - Math.exp( - dt * ( back ? 11 : this.def && this.def.type === 'boat' ? 6 : 8 ) ) );
 		if ( steer === 0 && Math.abs( this.steer ) < 0.002 ) this.steer = 0;
 		this.trim += ( this.trimTarget - this.trim ) * ( 1 - Math.exp( - dt * 1.5 ) );
 
@@ -359,6 +364,13 @@ export class CraftController {
 		}
 
 		this.hasWater = true;
+
+	}
+
+	// the yaw rate it holds at speed u (m/s)
+	yawLimit( u ) {
+
+		return yawLimit( this.turn, u );
 
 	}
 
@@ -581,16 +593,15 @@ export class CraftController {
 		const lift = m * GRAV * this.liftK * sstep( Fn, 0.32, 1.25 ) * contact * ( 1 + 0.08 * trim ) * Math.max( 0, Math.sign( u ) );
 		F.addScaledVector( up, lift );
 
-		// ---- lateral hydrodynamics: the hull's side force against the drift (lift ~ u * v, cross-flow drag
-		// ~ v|v|) bends the track round toward the heading. It acts through the centre of mass: the yaw is the
-		// steering response's (below), so the craft holds its line and carves where it's pointed.
+		// ---- across the hull: the keel and chines' side force against the drift (lift ~ u * v, cross-flow drag
+		// ~ v|v|, a little skin friction at low speed), far more than the drag along it: it bends the track
+		// round to the heading. It acts a little aft of the centre of mass (clr), so the craft weathervanes
+		// straight; the height of the centre of mass, so it doesn't heel the hull (the visual craft leans).
 		const grip = this.grip * trimGrip;
-		let Alat = 0;
-		for ( const st of this.stations ) Alat += st[ 1 ];
 		{
 
-			const Y = - 0.5 * RHO * Alat * ( 0.9 * grip * au * vs + 1.2 * vs * Math.abs( vs ) ) * wetD;
-			addForceAt( _f.copy( side ).multiplyScalar( Y ), comW );
+			const Y = - ( 0.5 * RHO * this.latArea * ( 1.6 * grip * au * vs + 1.4 * vs * Math.abs( vs ) ) + m * 0.4 * vs ) * wetD;
+			addForceAt( _f.copy( side ).multiplyScalar( Y ), _p.copy( comW ).addScaledVector( fwd, - this.clr ) );
 
 		}
 
@@ -612,45 +623,38 @@ export class CraftController {
 		else if ( dir < 0 ) thrust = - this.T0 * 0.55 * n; // reverse / the reverse bucket: brakes at speed
 		thrust *= bite;
 		this.thrust = thrust;
-		// the nozzle / drive swings with the wheel, less at speed
-		const steerGain = 1 / ( 1 + Math.max( 0, au - 9 ) / 16 );
-		const delta = this.steer * this.steerMax * steerGain * ( thrust < 0 ? - 0.6 : 1 );
-		// (the side forces of the nozzle / drive / rudder act through the centre of mass: the yaw they give is
-		// the steering response below, which keeps the turn within what the hull can hold)
-		const tw = comW;
-		F.addScaledVector( fwd, thrust * Math.cos( delta ) );
-		addForceAt( _f.copy( side ).multiplyScalar( - Math.abs( thrust ) * Math.sin( delta ) * 0.5 ), tw );
-		// the lower unit / rudder as a lifting surface (props and surface drives; little on a jet)
-		if ( ! jet ) {
+		// the thrust pushes at the stern, along the nozzle / drive: it swings with the wheel
+		const delta = this.steer * this.steerMax;
+		const stern = _c3.copy( comW ).addScaledVector( fwd, - this.sternArm );
+		addForceAt( _f.copy( fwd ).multiplyScalar( thrust * Math.cos( delta ) ), stern );
+		// the side force out there, by how much there is to steer with: the throttle (the pump's flow, the
+		// prop's wash over the rudder) and the water speed (the drive / rudder in the flow; on a jet only the
+		// hull's and sponsons' own bite, so it needs throttle to turn)
+		const flow = Math.min( 1, n * 1.05 ) * bite;
+		const speedK = Math.min( 1, au / ( jet ? 8 : 10 ) );
+		const wash = def.propulsion === 'shaft' ? 0.45 : def.propulsion === 'surface' ? 0.4 : 0.55;
+		let authority;
+		// (a jet's nozzle keeps much of its bite on part throttle: you can feather it round a hairpin)
+		if ( jet ) authority = Math.max( Math.pow( flow, 0.55 ), 0.26 * speedK * wetD );
+		else authority = Math.min( 1, flow * wash * ( 1 + 0.5 * ( 1 - speedK ) ) + 0.65 * speedK * speedK * Math.min( 1, 0.4 + bite ) * wetD );
+		// going astern the bow swings the other way (the stern follows the drive), gently; braking on the
+		// bucket with way on, it still steers ahead
+		const sense = dir < 0 ? clamp( ( u + 0.5 ) / 1.25 - 1, - 0.4, 1 ) : dir === 0 && u < - 0.5 ? - 1 : 1;
+		this.authority = authority;
+		const swing = Math.sin( delta ) / Math.sin( this.steerMax );
+		addForceAt( _f.copy( side ).multiplyScalar( - swing * this.steerF * authority * sense * trimGrip ), stern );
 
-			const area = def.propulsion === 'shaft' ? 0.18 : def.propulsion === 'surface' ? 0.1 : 0.06;
-			const vRud = vs + aLoc.y * ( this.nozzle.z - this.com.z );
-			const flowAngle = au > 0.5 ? Math.atan2( vRud, au ) : 0;
-			const d = clamp( this.steer * this.steerMax * steerGain + flowAngle * Math.sign( u || 1 ), - 0.6, 0.6 );
-			const race = Math.max( thrust, 0 ) * 2 / ( RHO * 0.14 );
-			const Ur2 = u * au + 0.9 * race * ( def.propulsion === 'shaft' ? 1 : 0.2 );
-			const liftR = 0.5 * RHO * area * Math.abs( Ur2 ) * 2.8 * Math.sin( d ) * Math.cos( d ) * bite;
-			addForceAt( _f.copy( side ).multiplyScalar( - liftR ), tw );
-			addForceAt( _f.copy( fwd ).multiplyScalar( - Math.abs( liftR * Math.sin( d ) ) * 0.8 * Math.sign( u || 1 ) ), tw );
-
-		}
-
-		// ---- steering response: the hull carves to a yaw rate set by the wheel, limited by how much lateral
-		// g it can hold (and by the steering authority: a jet with no thrust hardly turns; a prop's rudder
-		// needs flow). The hull's lateral forces above then bend the track round.
+		// ---- resistance to yaw (the hull and its appendages swept sideways through the water): grows with
+		// the water speed, so the turn settles at once, and stops when the wheel is let go
 		const I = this.inertia;
-		let authority = 1;
-		if ( jet ) authority = clamp( Math.abs( thrust ) / ( this.T0 * 0.35 ) + ( au > 5 ? 0.12 : 0 ), 0.06, 1 );
-		else authority = clamp( 0.25 + au / 6 + Math.max( thrust, 0 ) / this.T0, 0, 1 );
-		authority *= bite > 0.2 ? 1 : 0.4;
-		const rMax = Math.min( this.turnR, this.turnG * GRAV * grip / this.grip / Math.max( 1, au ) );
-		const rWant = this.steer * rMax * authority * Math.sign( u || 1 ) * ( thrust < 0 && u < 1 ? - 1 : 1 );
-		const yawK = ( def.type === 'boat' ? 8 : 12 ) * wetD;
-		T.addScaledVector( up, ( rWant - aLoc.y ) * I.y * yawK );
+		const yr = aLoc.y;
+		const yawTotal = this.yawDrag * ( au + this.turn.u0 );
+		const yawRes = Math.max( 0.35 * yawTotal, yawTotal - this.clr * ADDED_SWAY * m * au );
+		T.addScaledVector( up, - ( yawRes + I.y * 0.35 * Math.abs( yr ) ) * yr * ( 0.08 + 0.92 * wetD ) );
 
 		// ---- angular damping (appendages, the hull's own resistance to rotation), more when wet
 		const wd = 0.25 + wetD;
-		_v.set( - aLoc.x * I.x * 1.5, - aLoc.y * I.y * 0.3 * wetD, - aLoc.z * I.z * ( 1.5 + 0.12 * au ) ).multiplyScalar( wd ).applyQuaternion( this.quaternion );
+		_v.set( - aLoc.x * I.x * 1.5, 0, - aLoc.z * I.z * ( 1.5 + 0.12 * au ) ).multiplyScalar( wd ).applyQuaternion( this.quaternion );
 		T.add( _v );
 
 		// ---- stabiliser toward the wave surface under the hull (weak in the air: the craft keeps its
@@ -720,7 +724,7 @@ export class CraftController {
 
 		// ---- integrate (semi-implicit Euler), added mass when wet
 		const fl = _vl.copy( F ).applyQuaternion( invQ );
-		fl.x /= m * ( 1 + 0.4 * wetD );
+		fl.x /= m * ( 1 + ( ADDED_SWAY - 1 ) * wetD );
 		fl.y /= m * ( 1 + 0.05 * wetD );
 		fl.z /= m * ( 1 + 0.08 * wetD );
 		this.velocity.addScaledVector( fl.applyQuaternion( this.quaternion ), h );

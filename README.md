@@ -85,7 +85,8 @@ parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footpri
 
 | Area | Files |
 |---|---|
-| Craft physics: buoyancy on the GPU wave field, planing lift, calibrated drag, jet / prop thrust, steering, trim, airtime | `src/race/CraftController.js` |
+| Craft physics: buoyancy on the GPU wave field, planing lift, calibrated drag, thrust vectored at the stern, throttle- and speed-based steering, keel drag, trim, airtime | `src/race/CraftController.js` |
+| How tightly each craft turns (shared by the player, the AI and the time-trial targets) | `src/race/Turning.js` |
 | Craft models, riders, livery shader | `src/race/craft/` |
 | Vehicles, upgrades, career events | `src/race/Vehicles.js`, `Upgrades.js`, `Events.js` |
 | Courses, buoys, AI | `src/race/Course.js`, `CourseView.js`, `Tracks.js`, `AIRacer.js` |

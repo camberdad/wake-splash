@@ -142,7 +142,7 @@ export function statBars( id, u ) {
 	return {
 		speed: Math.min( 1, st.topMph / 180 ),
 		accel: Math.min( 1, accel / 10 ),
-		handling: Math.min( 1, ( ( def.turn && def.turn.g ) || ( def.type === 'boat' ? 0.8 : def.standUp ? 1.6 : 1.35 ) ) * st.gripMul * st.steerMul / 1.9 ),
+		handling: Math.min( 1, ( ( def.turn && def.turn.g ) || ( def.type === 'boat' ? 0.8 : def.standUp ? 2.6 : 2.2 ) ) * st.gripMul * st.steerMul / 3.3 ),
 		boost: Math.min( 1, st.bottle / 8.5 ),
 		topMph: st.topMph,
 	};

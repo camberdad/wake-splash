@@ -144,3 +144,105 @@ for ( const id of ids ) {
 	if ( tl !== 0 ) process.exitCode = 1;
 
 }
+
+// handling: the thrust at the stern steers; a jet needs throttle to turn; little drag along the hull and a
+// lot across it; no endless spinning; the skis turn tightly at speed
+{
+
+	const check = ( ok, msg ) => {
+
+		console.log( `${ ok ? 'ok  ' : 'FAIL' } ${ msg }` );
+		if ( ! ok ) process.exitCode = 1;
+
+	};
+
+	const wrap = ( a ) => Math.atan2( Math.sin( a ), Math.cos( a ) );
+	const turned = ( c, q, secs, thr, steer ) => {
+
+		let a = 0, p = c.getYaw();
+		run( c, q, secs, () => {
+
+			c.setInput( thr, steer, 1 / 60 );
+			a += wrap( c.getYaw() - p );
+			p = c.getYaw();
+
+		} );
+		return a;
+
+	};
+
+	// full lock, flat out: the radius over the last two seconds of three (m)
+	const maxR = { sprite: 20, fury: 28, riptide: 34, hydra: 37, bass: 70, wavecutter: 110 };
+	for ( const [ id, rMax ] of Object.entries( maxR ) ) {
+
+		const { c, q } = makeCraft( id );
+		run( c, q, 25, () => c.setInput( 1, 0, 1 / 60 ) );
+		const straight = Math.abs( c.getYaw() ) < 0.01;
+		const v0 = c.velocity.length();
+		run( c, q, 1, () => c.setInput( 1, 1, 1 / 60 ) );
+		let d = 0, a = 0, p = Math.atan2( c.velocity.x, c.velocity.z );
+		run( c, q, 2, () => {
+
+			c.setInput( 1, 1, 1 / 60 );
+			const k = Math.atan2( c.velocity.x, c.velocity.z );
+			a += wrap( k - p );
+			p = k;
+			d += c.velocity.length() / 60;
+
+		} );
+		const r = d / Math.abs( a ), keep = c.velocity.length() / v0;
+		check( straight && a > 0 && r < rMax && keep > 0.65, `${ id } turns in ${ r.toFixed( 0 ) } m at speed (under ${ rMax }), keeps ${ ( keep * 100 ).toFixed( 0 ) }% of it, runs straight with the wheel let go` );
+		// let go: it stops turning
+		const w = c.angular.y;
+		run( c, q, 1.2, () => c.setInput( 1, 0, 1 / 60 ) );
+		check( Math.abs( c.angular.y ) < 0.12 * Math.abs( w ), `${ id } stops turning when the wheel is let go (${ w.toFixed( 2 ) } -> ${ c.angular.y.toFixed( 2 ) } rad/s)` );
+
+	}
+
+	// a jet with no throttle hardly steers; on part throttle it does
+	for ( const id of [ 'sprite', 'riptide' ] ) {
+
+		const go = ( thr ) => {
+
+			const { c, q } = makeCraft( id );
+			run( c, q, 15, () => c.setInput( 1, 0, 1 / 60 ) );
+			run( c, q, 0.6, () => c.setInput( thr, 0, 1 / 60 ) );
+			return turned( c, q, 1.5, thr, 1 );
+
+		};
+
+		const off = go( 0 ), part = go( 0.4 ), full = go( 1 );
+		check( off > 0.05 && off < 0.4 * full && part > 1.4 * off, `${ id } in 1.5 s turns ${ ( full * 57.3 ).toFixed( 0 ) } deg flat out, ${ ( part * 57.3 ).toFixed( 0 ) } on part throttle, ${ ( off * 57.3 ).toFixed( 0 ) } with none` );
+
+	}
+
+	// anisotropic drag: shoved at 6 m/s sideways it stops far sooner than shoved ahead
+	for ( const id of [ 'sprite', 'bass' ] ) {
+
+		const shove = ( x, z ) => {
+
+			const { c, q } = makeCraft( id );
+			run( c, q, 1, () => c.setInput( 0, 0, 1 / 60 ) );
+			c.velocity.set( x, 0, z );
+			run( c, q, 1, () => c.setInput( 0, 0, 1 / 60 ) );
+			return Math.hypot( c.velocity.x, c.velocity.z );
+
+		};
+
+		const across = shove( 6, 0 ), along = shove( 0, 6 );
+		check( along > 2 * across, `${ id } shoved at 6 m/s keeps ${ along.toFixed( 1 ) } along the hull, ${ across.toFixed( 1 ) } across it` );
+
+	}
+
+	// spun by a hit, it stops by itself
+	{
+
+		const { c, q } = makeCraft( 'sprite' );
+		run( c, q, 1, () => c.setInput( 0, 0, 1 / 60 ) );
+		c.angular.y = 4;
+		run( c, q, 2, () => c.setInput( 0, 0, 1 / 60 ) );
+		check( Math.abs( c.angular.y ) < 0.1, `a spin dies away (4 -> ${ c.angular.y.toFixed( 2 ) } rad/s in 2 s)` );
+
+	}
+
+}

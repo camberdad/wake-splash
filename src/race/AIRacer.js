@@ -1,6 +1,7 @@
 import { Vector3, Quaternion, Euler } from '../engine/index.js';
 import { VEHICLES, MPH } from './Vehicles.js';
 import { craftStats } from './Upgrades.js';
+import { turnModel, yawLimit, cornerSpeed } from './Turning.js';
 import { CraftVisual } from './craft/CraftFactory.js';
 import { applyLivery } from './craft/CraftMaterial.js';
 
@@ -11,7 +12,7 @@ import { applyLivery } from './craft/CraftMaterial.js';
 //   * speed: accelerates with min( static thrust, P / u ) against the calibrated drag and the planing
 //     hump; plans its speed for the corners ahead (v <= sqrt( a_lat / curvature ), braking to it in time)
 //   * steering: pure pursuit of a point ahead on the racing line, with a lane offset to pass slower
-//     craft, its yaw rate limited by the craft's turning (turnG / turnR)
+//     craft, its yaw rate limited by the craft's turning (Turning.js, as the player's)
 //   * the water: four GPU water probes (bow, stern, port, starboard) set its heave, pitch and roll; it
 //     flies off a crest that falls away faster than gravity, and lands
 //   * skill (0..1): how close to the craft's limits it drives, how late it brakes
@@ -60,9 +61,10 @@ export class AIRacer {
 		this.humpK = def.type === 'boat' ? 0.16 : 0.12;
 		this.cd = Math.max( 1, ( st.stockPower / vmax - this._base( vmax ) ) / ( vmax * vmax ) ) / ( st.dragMul || 1 );
 		this.power = st.power;
-		const turn = def.turn || { g: 1.2, r: 1.5 };
-		this.turnG = turn.g * st.gripMul;
-		this.turnR = turn.r * st.steerMul;
+		this.turn = turnModel( def, st );
+		// the hull's side force per drift (CraftController's: the speed a turn scrubs off)
+		const dl = ( def.type === 'boat' ? 0.16 : 0.13 ) * Math.sqrt( L / 3.3 );
+		this.latK = 0.5 * 1025 * dl * L * 0.93 * 1.6 * def.grip * st.gripMul;
 		this.visual.setAsset( asset );
 		applyLivery( this.material, { ...livery, number }, asset.livery );
 		this.visual.group.visible = true;
@@ -119,11 +121,7 @@ export class AIRacer {
 	cornerSpeed( path, s ) {
 
 		const p = path.at( s, this._tmp || ( this._tmp = {} ) );
-		const k = Math.abs( p.k );
-		const aLat = this.turnG * GRAV * ( 0.82 + 0.16 * this.skill );
-		const vR = k > 1e-4 ? Math.sqrt( aLat / k ) : 1e3;
-		const vYaw = k > 1e-4 ? this.turnR / k : 1e3;
-		return Math.min( vR, vYaw );
+		return cornerSpeed( this.turn, p.k, 0.5 + 0.12 * this.skill );
 
 	}
 
@@ -153,7 +151,7 @@ export class AIRacer {
 		const go = ctx.go && ! this.finished;
 		const vTop = def.topSpeed * MPH * Math.cbrt( this.power / this.stats.stockPower * this.stats.dragMul ) * ( 0.95 + 0.06 * this.skill ) * ( ctx.rubber || 1 );
 		let vWant = vTop;
-		const brake = 5 + 4 * this.skill; // m/s^2 the AI is willing to brake at
+		const brake = 3.5 + 2 * this.skill; // m/s^2 the AI is willing to brake at
 		const look = Math.max( 40, this.u * 3.5 );
 		for ( let d = 8; d < look; d += 8 ) {
 
@@ -192,14 +190,14 @@ export class AIRacer {
 		const tx = tp.x + tp.nx * this.lane, tz = tp.z + tp.nz * this.lane;
 		const want = Math.atan2( tx - this.pos.x, tz - this.pos.z );
 		const err = wrap( want - this.yaw );
-		const rMax = Math.min( this.turnR, this.turnG * GRAV / Math.max( 1, this.u ) ) * ( go ? 1 : 0.2 );
+		const rMax = yawLimit( this.turn, this.u ) * ( go ? 1 : 0.2 );
 		const rWant = Math.max( - rMax, Math.min( rMax, err * ( 1.6 + this.u * 0.04 ) ) );
 		this.yawRate += ( rWant - this.yawRate ) * Math.min( 1, dt * ( def.type === 'boat' ? 4 : 7 ) );
 		if ( this.airborne ) this.yawRate *= 0.98;
 		this.yaw = wrap( this.yaw + this.yawRate * dt );
 		this.steer = rMax > 1e-3 ? Math.max( - 1, Math.min( 1, this.yawRate / rMax ) ) : 0;
-		// speed lost turning (drag from the drift and the chine)
-		this.u *= 1 - Math.abs( this.yawRate ) * this.u * 0.0004 * dt * 60 * ( def.type === 'boat' ? 0.5 : 1 );
+		// speed lost turning (the drift's drag across the hull)
+		this.u = Math.max( 0, this.u - 5 * this.m * this.yawRate * this.yawRate / this.latK * Math.min( 1, this.u / 6 ) * dt );
 		// ---- move
 		const fx = Math.sin( this.yaw ), fz = Math.cos( this.yaw );
 		this.vel.set( fx * this.u, this.vy, fz * this.u );

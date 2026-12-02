@@ -9,6 +9,8 @@
 // reverse: the loop run the other way round. sea / time: override the course's conditions.
 // prizes by finishing position (time trial: gold, silver, bronze). entry is paid when you start.
 
+import { cornerSpeed } from './Turning.js';
+
 export const RANKS = [
 	{ name: 'Rookie', rep: 0, color: '#9fb3c8' },
 	{ name: 'Amateur', rep: 100, color: '#7affc9' },
@@ -139,15 +141,14 @@ export const DIFFICULTY = { easy: { skill: - 0.2, ai: - 0.8, rubber: 0.04 }, nor
 
 // a time trial's target times (s): the craft's pace round the course (its top speed, the corners, the
 // laps), gold for a near-perfect run
-export function trialTargets( path, laps, topMph, turnG ) {
+export function trialTargets( path, laps, topMph, turn ) {
 
 	const vTop = topMph * 0.44704;
 	let t = 0;
 	const step = 4;
 	for ( let s = 0; s < path.length; s += step ) {
 
-		const k = Math.abs( path.at( s ).k );
-		const vc = k > 1e-4 ? Math.sqrt( turnG * 9.81 * 0.85 / k ) : vTop;
+		const vc = cornerSpeed( turn, path.at( s ).k, 0.85 );
 		t += step / Math.max( 5, Math.min( vTop * 0.93, vc ) );
 
 	}
