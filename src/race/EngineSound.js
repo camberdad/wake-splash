@@ -31,16 +31,18 @@ export const ENGINE_SETS = [ 'ski2s', 'ski2b', 'ski4', 'outb', 'v8', 'diesel', '
 //   drive       the growl's waveshaper drive, cruising .. lugging (hard on it, low speed)
 //   lp          the growl's low-pass, closed (idle, off load) .. open (flat out)
 //   burble      the idle lope depth; lope: a lumpy cam (a cross-plane V8's burble)
+//   rev         how much higher than recorded the bed is pitched at the rated rpm (0: as recorded; the
+//               two-strokes' sources are a scooter and a dirt bike, which rev lower than a jet ski's twin)
 //   grain       grain length range (s)
 //   synth       the synthesised layers' level against the recording (measured renders: the recording
 //               leads; the synth carries the firing and the load), vol the voice's level
 export const PROFILES = {
 	// a small two-stroke twin (the rec ski): raspy, buzzy, light
-	ski2s: { set: 'ski2s', anchors: [ 0.12, 0.5, 0.88 ], idle: 1500, red: 7200, cyl: 2, stroke: 2,
+	ski2s: { set: 'ski2s', anchors: [ 0.12, 0.5, 0.88 ], rev: 0.6, idle: 1600, red: 7800, cyl: 2, stroke: 2,
 		bed: 0.95, chug: 0.12, growl: 0.12, detune: 12, drive: [ 1.2, 3 ], lp: [ 900, 7000 ], q: 0.7, noise: 0.05, hiss: 0.1,
 		whine: { type: 'impeller', g: 0.025 }, burble: 0.14, lope: 0, grain: [ 0.35, 0.8 ], synth: 0.45, vol: 0.75 },
 	// a big-bore race two-stroke (the stand-up): crackling, higher revving
-	ski2b: { set: 'ski2b', anchors: [ 0.12, 0.5, 0.9 ], idle: 1600, red: 8200, cyl: 2, stroke: 2,
+	ski2b: { set: 'ski2b', anchors: [ 0.12, 0.5, 0.9 ], rev: 0.35, idle: 1700, red: 8600, cyl: 2, stroke: 2,
 		bed: 0.9, chug: 0.14, growl: 0.18, detune: 16, drive: [ 1.5, 4 ], lp: [ 1000, 8000 ], q: 0.9, noise: 0.07, hiss: 0.12,
 		whine: { type: 'impeller', g: 0.025 }, burble: 0.16, lope: 0, grain: [ 0.3, 0.7 ], synth: 0.35, vol: 0.92 },
 	// a supercharged four-stroke triple (the high-end skis): smoother, with the blower's whine
@@ -365,8 +367,8 @@ export class EngineVoice {
 		hp.frequency.value = 450;
 		const env = ctx.createGain();
 		env.gain.setValueAtTime( 0, t );
-		env.gain.linearRampToValueAtTime( 0.8 * a, t + 0.008 );
-		env.gain.setTargetAtTime( 0.45 * a, t + 0.01, 0.04 );
+		env.gain.linearRampToValueAtTime( 0.45 * a, t + 0.008 );
+		env.gain.setTargetAtTime( 0.25 * a, t + 0.01, 0.04 );
 		env.gain.setTargetAtTime( 0, t + 0.06, 0.1 + 0.08 * amt );
 		src.connect( bp ); bp.connect( hp ); hp.connect( env ); env.connect( this.splash );
 		src.start( t, Math.random() * 1.5 );
@@ -378,7 +380,7 @@ export class EngineVoice {
 		o.frequency.exponentialRampToValueAtTime( 1500 * this.pitch, t + 0.12 );
 		const og = ctx.createGain();
 		og.gain.setValueAtTime( 0, t );
-		og.gain.linearRampToValueAtTime( 0.08 * a, t + 0.006 );
+		og.gain.linearRampToValueAtTime( 0.045 * a, t + 0.006 );
 		og.gain.setTargetAtTime( 0, t + 0.02, 0.04 );
 		o.connect( og ); og.connect( this.splash );
 		o.start( t );
@@ -460,7 +462,8 @@ export class EngineVoice {
 		const up1 = sm( ( A[ 0 ] + A[ 1 ] ) * 0.5 - 0.13, ( A[ 0 ] + A[ 1 ] ) * 0.5 + 0.09, r );
 		const up2 = sm( ( A[ 1 ] + A[ 2 ] ) * 0.5 - 0.06, ( A[ 1 ] + A[ 2 ] ) * 0.5 + 0.17, r );
 		const wts = [ 1 - up1, up1 * ( 1 - up2 ), up2 ].map( ( v ) => Math.sin( v * Math.PI / 2 ) );
-		const rates = A.map( ( a ) => clamp( ( r / a ) ** 0.9 * pr, 0.4, 2.6 ) );
+		const rev = 1 + ( P.rev || 0 ) * Math.pow( rn, 1.3 );
+		const rates = A.map( ( a ) => clamp( ( r / a ) ** 0.9 * pr * rev, 0.4, 2.6 ) );
 		this.anchors.forEach( ( An, i ) => {
 
 			An.w = wts[ i ];
@@ -570,7 +573,7 @@ export class EngineVoice {
 			set( T.o1.frequency, fw, 0.04 );
 			set( T.o2.frequency, fw * 1.49, 0.04 );
 			set( T.bp.frequency, fw * 0.92, 0.04 );
-			set( T.g.gain, 0.065 * ( [ 0, 0.8, 1, 1.15 ][ turboLv ] || 1 ) * Math.pow( b, 1.4 ) * ( 0.35 + 0.65 * clamp( throttle, 0, 1 ) ), 0.05 );
+			set( T.g.gain, 0.029 * ( [ 0, 0.8, 1, 1.15 ][ turboLv ] || 1 ) * Math.pow( b, 1.4 ) * ( 0.35 + 0.65 * clamp( throttle, 0, 1 ) ), 0.05 );
 			if ( this._bov === null ) this._bov = o.bov || 0;
 			if ( ( o.bov || 0 ) !== this._bov ) {
 
