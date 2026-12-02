@@ -2,10 +2,15 @@ import { Group, Mesh, InstancedMesh, Matrix4, Quaternion, Vector3, Euler, Dynami
 import { GeoKit, cylinder, sphere, box, mat4 } from '../world/boat/GeoKit.js';
 import { tube, superLoft, mirrorX, healCentreline } from './craft/Loft.js';
 import { standard } from '../materials/Materials.js';
+import { Material } from '../engine/render/Material.js';
+import { LAYERS } from '../engine/render/SceneRenderer.js';
+import { Color } from '../engine/math/index.js';
 import { createCraftMaterial, applyLivery, PAT } from './craft/CraftMaterial.js';
 
 // The course on the water: inflatable race marks at every gate (red to port, yellow to starboard), the
-// inflatable start / finish arch with its chequered banner, and beacons over the next gate. The marks
+// inflatable start / finish arch with its chequered banner, and the way on: beams of light rising from
+// the next gate's marks (seen across the bay), chevrons over it running in the direction to pass through,
+// and the same, fainter, over the gate after it (so a course that folds back on itself still reads). The marks
 // float on the real waves near the camera (GPU water queries for the nearest few) and bob gently out
 // of range.
 
@@ -22,6 +27,53 @@ function buoyGeometry( color ) {
 	k.add( 'b', cylinder( 0.565, 0.57, 0.28, 24, 1, true ).applyMatrix4( mat4( 0, 0.95, 0 ) ), { color: 0xf4f4f4, rough: 0.4, pattern: PAT.inflatable } );
 	k.add( 'b', cylinder( 0.7, 0.7, 0.18, 20 ).applyMatrix4( mat4( 0, - 0.2, 0 ) ), { color: 0x202224, rough: 0.6 } );
 	return k.merged( 'b' );
+
+}
+
+// a glowing, unlit, see-through material for the guides (alpha-blended, not additive: added light
+// vanishes against a bright sky or sunlit water) (beams fade up their height and at their edges;
+// chevrons flash in turn, front to back, so they run the way to go)
+function glowMaterial( kind, color ) {
+
+	const c = new Color( color );
+	return new Material( {
+		name: `courseGuide_${ kind }`,
+		lit: false,
+		transparent: true,
+		blending: 'normal',
+		depthWrite: false,
+		side: 'double',
+		uniforms: { tint: [ 'vec3f', c ], amp: [ 'f32', 1 ] },
+		varyings: { vL: 'vec3f', vB: 'f32' },
+		vertex: kind === 'beam' ? `o.vL = v.position; o.vB = 1.0;`
+			// chevron k (0 back .. 2 front, by local z) lights as the wave passes it
+			: `o.vL = v.position; let k = floor( v.position.z / ${ CHEV_GAP.toFixed( 2 ) } ); let w = fract( frame.time * 1.25 ) * 3.6 - 0.3; o.vB = 0.3 + 0.7 * clamp( 1.0 - abs( w - k ), 0.0, 1.0 );`,
+		surface: kind === 'beam'
+			? `let h = clamp( in.vs.vL.y, 0.0, 1.0 ); let e = pow( abs( dot( normalize( in.N ), normalize( in.V ) ) ), 1.4 );
+	s.albedo = vec3f( 0.0 ); s.emissive = mat.tint; s.alpha = mat.amp * 0.75 * pow( 1.0 - h, 1.4 ) * ( 0.3 + 0.7 * e );`
+			: `s.albedo = vec3f( 0.0 ); s.emissive = mat.tint * ( 0.5 + 0.7 * in.vs.vB ); s.alpha = mat.amp * ( 0.45 + 0.55 * in.vs.vB );`,
+	} );
+
+}
+
+const CHEV_GAP = 2.8, CHEV_D = 2.3;
+const BEAM_H = 30;
+
+// three flat chevrons pointing +z (local): chevron k spans z k*CHEV_GAP .. + CHEV_D (its tip)
+function chevronGeometry() {
+
+	const k = new GeoKit();
+	const W = 6.0, D = CHEV_D, T = 0.75; // span, depth of the V, arm width
+	const arm = Math.hypot( W / 2, D );
+	const ang = Math.atan2( W / 2, D );
+	for ( let i = 0; i < 3; i ++ ) for ( const sd of [ 1, - 1 ] ) {
+
+		const z = i * CHEV_GAP;
+		k.add( 'c', box( T, 0.1, arm ).applyMatrix4( mat4( sd * W / 4, 0, z + D / 2, 0, - sd * ang, 0 ) ), { color: 0xffffff } );
+
+	}
+
+	return k.merged( 'c' );
 
 }
 
@@ -85,12 +137,39 @@ export class CourseView {
 
 		}
 
+		// the guides: [ next gate, the one after ], each two beams and a set of chevrons
+		const beamGeo = cylinder( 0.38, 0.38, 1, 16, 1, true ).applyMatrix4( mat4( 0, 0.5, 0 ) );
+		const chevGeo = chevronGeometry();
+		this.guides = [ [ 0x3dffb0, 22, 1 ], [ 0xbfe9ff, 9, 0.55 ] ].map( ( [ col, gain, amp ] ) => {
+
+			const c = new Color( col ).multiplyScalar( gain );
+			const beamMat = glowMaterial( 'beam', c ), chevMat = glowMaterial( 'chev', c );
+			beamMat.set( 'amp', amp );
+			chevMat.set( 'amp', amp );
+			const beams = [ new Mesh( beamGeo, beamMat ), new Mesh( beamGeo, beamMat ) ];
+			const chev = new Mesh( chevGeo, chevMat );
+			for ( const m of [ ...beams, chev ] ) {
+
+				m.visible = false;
+				m.frustumCulled = false;
+				m.castShadow = false;
+				m.receiveShadow = false;
+				m.layers.set( LAYERS.TRANSPARENT ); // drawn in the late pass, over the sky and the water
+				this.group.add( m );
+
+			}
+
+			return { beams, chev };
+
+		} );
+
 		this.slot = query ? query.allocate( 'courseMarks', Q_SLOTS ) : - 1;
 		this.slotOwner = new Int32Array( Q_SLOTS ).fill( - 1 );
 		this.heights = new Float32Array( MAX_GATES * 2 );
 		this.path = null;
 		this.time = 0;
 		this.next = - 1;
+		this.after = - 1;
 		this.group.visible = false;
 
 	}
@@ -130,9 +209,14 @@ export class CourseView {
 
 	}
 
-	setNext( i ) {
+	// i: the next gate (-1: none); after: the gate after it (default the following one, -1: none)
+	setNext( i, after ) {
 
 		this.next = i;
+		const G = this.path ? this.path.gates : null;
+		if ( after !== undefined ) this.after = after;
+		else if ( ! G || i < 0 ) this.after = - 1;
+		else this.after = this.path.loop ? ( i + 1 ) % G.length : i + 1 < G.length ? i + 1 : - 1;
 
 	}
 
@@ -208,6 +292,28 @@ export class CourseView {
 			const pulse = 1 + 0.25 * Math.sin( this.time * 7 );
 			b.position.set( p.x, this.heights[ idx ] + 2.0, p.z );
 			b.scale.setScalar( pulse );
+
+		} );
+		// the guides
+		[ this.next, this.after ].forEach( ( gi, k ) => {
+
+			const gd = this.guides[ k ];
+			const g = gi >= 0 && gi < n ? G[ gi ] : null;
+			for ( const m of [ ...gd.beams, gd.chev ] ) m.visible = !! g;
+			if ( ! g ) return;
+			gd.beams.forEach( ( m, side ) => {
+
+				const p = side ? g.right : g.left;
+				m.position.set( p.x, this.heights[ gi * 2 + side ] + 1.2, p.z );
+				m.scale.set( 1, BEAM_H, 1 );
+
+			} );
+			// over the middle of the gate, along the way through it, tilted up toward the rider coming in
+			const h = ( this.heights[ gi * 2 ] + this.heights[ gi * 2 + 1 ] ) / 2;
+			const yaw = Math.atan2( g.tx, g.tz );
+			gd.chev.rotation.set( - 0.85, yaw, 0, 'YXZ' );
+			const back = CHEV_GAP + CHEV_D / 2; // the middle chevron over the gate
+			gd.chev.position.set( g.x - g.tx * back, h + 4.8 + Math.sin( this.time * 2 ) * 0.15, g.z - g.tz * back );
 
 		} );
 		for ( const a of this.arches ) a.position.y = - 0.05 + Math.sin( this.time * 1.1 ) * 0.04;

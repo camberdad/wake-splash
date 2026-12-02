@@ -309,6 +309,78 @@ export class RaceHUD {
 
 	}
 
+	// the stretch of course from the player to the distance sEnd (along the line), drawn bright with
+	// arrowheads every so often and at its end
+	_route( ctx, path, p, sEnd, scale ) {
+
+		const L = path.length, S = path.s, n = path.n;
+		let s0 = path.loop ? ( ( p.progress % L ) + L ) % L : Math.max( 0, Math.min( L, p.progress ) );
+		let s1 = sEnd;
+		if ( path.loop && s1 <= s0 + 1 ) s1 += L;
+		if ( s1 <= s0 ) return;
+		// the first sample past s0 (binary search)
+		let lo = 0, hi = n - 1;
+		while ( lo < hi ) {
+
+			const m = ( lo + hi ) >> 1;
+			if ( S[ m ] < s0 ) lo = m + 1; else hi = m;
+
+		}
+
+		const pts = [ [ p.x ?? this.game.app.boatCtl.position.x, p.z ?? this.game.app.boatCtl.position.z ] ];
+		for ( let k = 0, i = lo, lap = 0; k < n; k ++, i ++ ) {
+
+			if ( i >= n ) {
+
+				if ( ! path.loop ) break;
+				i = 0;
+				lap += L;
+
+			}
+
+			if ( S[ i ] + lap > s1 ) break;
+			pts.push( [ path.x[ i ], path.z[ i ] ] );
+
+		}
+
+		if ( pts.length < 2 ) return;
+		ctx.strokeStyle = 'rgba(61,255,176,0.95)';
+		ctx.lineWidth = 4.5 / scale;
+		ctx.lineCap = 'round';
+		ctx.beginPath();
+		pts.forEach( ( q, i ) => i ? ctx.lineTo( q[ 0 ], q[ 1 ] ) : ctx.moveTo( q[ 0 ], q[ 1 ] ) );
+		ctx.stroke();
+		// arrowheads: every ~45 m of map and at the end
+		ctx.fillStyle = 'rgba(61,255,176,0.95)';
+		const head = ( a, b ) => {
+
+			const dx = b[ 0 ] - a[ 0 ], dz = b[ 1 ] - a[ 1 ], d = Math.hypot( dx, dz ) || 1;
+			const ux = dx / d, uz = dz / d, sz = 9 / scale;
+			ctx.beginPath();
+			ctx.moveTo( b[ 0 ] + ux * sz, b[ 1 ] + uz * sz );
+			ctx.lineTo( b[ 0 ] - ux * sz * 0.6 - uz * sz * 0.8, b[ 1 ] - uz * sz * 0.6 + ux * sz * 0.8 );
+			ctx.lineTo( b[ 0 ] - ux * sz * 0.6 + uz * sz * 0.8, b[ 1 ] - uz * sz * 0.6 - ux * sz * 0.8 );
+			ctx.closePath();
+			ctx.fill();
+
+		};
+		let acc = 0;
+		for ( let i = 1; i < pts.length - 1; i ++ ) {
+
+			acc += Math.hypot( pts[ i ][ 0 ] - pts[ i - 1 ][ 0 ], pts[ i ][ 1 ] - pts[ i - 1 ][ 1 ] );
+			if ( acc > 45 ) {
+
+				acc = 0;
+				head( pts[ i - 1 ], pts[ i ] );
+
+			}
+
+		}
+
+		head( pts[ pts.length - 2 ], pts[ pts.length - 1 ] );
+
+	}
+
 	// the course map, heading up, centred on you; the field as dots
 	_map( race ) {
 
@@ -336,18 +408,23 @@ export class RaceHUD {
 		for ( let i = 0; i < path.n; i += 3 ) i === 0 ? ctx.moveTo( path.x[ i ], path.z[ i ] ) : ctx.lineTo( path.x[ i ], path.z[ i ] );
 		if ( path.loop ) ctx.closePath();
 		ctx.stroke();
-		ctx.strokeStyle = 'rgba(120,230,255,0.85)';
-		ctx.lineWidth = 2.2 / scale;
+		ctx.strokeStyle = 'rgba(120,230,255,0.4)';
+		ctx.lineWidth = 2 / scale;
 		ctx.stroke();
-		// gates: the next one highlighted
+		// the way on: from you through the next gate to the one after, bright, with arrowheads (where a
+		// course folds back on itself the faint lines cross; this one says which is yours)
 		const p = this.game.player;
-		const ng = p.nextGate % path.gates.length;
+		const NG = path.gates.length;
+		const ng = p.nextGate % NG;
+		const after = path.loop ? ( ng + 1 ) % NG : Math.min( ng + 1, NG - 1 );
+		if ( ! p.finished ) this._route( ctx, path, p, path.gates[ after ].s, scale );
+		// gates: the next one highlighted, the one after ringed
 		for ( const g of path.gates ) {
 
-			const next = g.index === ng;
-			ctx.fillStyle = next ? '#3dffb0' : g.index === 0 ? '#ffffff' : 'rgba(255,200,60,0.8)';
+			const next = g.index === ng, then = g.index === after && after !== ng;
+			ctx.fillStyle = next ? '#3dffb0' : then ? 'rgba(191,233,255,0.95)' : g.index === 0 ? '#ffffff' : 'rgba(255,200,60,0.55)';
 			ctx.beginPath();
-			ctx.arc( g.x, g.z, ( next ? 5 : 2.6 ) / scale, 0, Math.PI * 2 );
+			ctx.arc( g.x, g.z, ( next ? 5.5 : then ? 4 : 2.4 ) / scale, 0, Math.PI * 2 );
 			ctx.fill();
 
 		}
