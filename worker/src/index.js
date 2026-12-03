@@ -1,10 +1,13 @@
 // Wake Splash online leaderboard: a Cloudflare Worker over a D1 database (schema.sql).
 //
 //   POST /v1/submit   { id, secret, name, number, rank, rep, rating, peak, races, wins, podiums, medals,
-//                       laps: { "<track>:<class>": seconds } }  -> { ok, position, total }
+//                       earned, dist, deliveries, laps: { "<track>:<class>": seconds } }  -> { ok, position, total }
+//                     (earned $, dist m and deliveries only ever rise: an older client that leaves them
+//                     out keeps the last values)
 //                     a career's id is claimed by its first submit; later submits must carry the same
 //                     secret (only its SHA-256 is kept). Lap times only ever improve.
-//   GET  /v1/top?by=rating|rep&limit=50&me=<id>   the ranking (and your place if you are further down)
+//   GET  /v1/top?by=rating|rep|earned|dist&limit=50&me=<id>   the ranking (and your place if you are further
+//                     down); rating and rep count careers with a race, earnings and distance everyone
 //   GET  /v1/laps?track=<track:class>&limit=25&me=<id>   the fastest laps on one course and class
 //   GET  /v1/tracks    the courses with lap times posted
 //
@@ -100,6 +103,9 @@ async function submit( req, env ) {
 		wins: int( b.wins, 0, races, 'wins' ),
 		podiums: int( b.podiums, 0, races, 'podiums' ),
 		medals: int( b.medals ?? 0, 0, races, 'medals' ),
+		earned: int( b.earned ?? 0, 0, 1e12, 'earned' ),
+		dist: int( b.dist ?? 0, 0, 1e10, 'dist' ),
+		deliveries: int( b.deliveries ?? 0, 0, 1e6, 'deliveries' ),
 	};
 	row.peak = Math.max( row.rating, int( b.peak ?? row.rating, 0, 5000, 'peak' ) );
 	const laps = [];
@@ -116,23 +122,31 @@ async function submit( req, env ) {
 	if ( old && old.secret !== hash ) fail( 403, 'That career belongs to someone else' );
 	if ( old && now - old.updated < 4000 ) fail( 429, 'Slow down' );
 	const stmts = [
-		env.DB.prepare( `INSERT INTO players ( id, secret, name, number, rank, rep, rating, peak, races, wins, podiums, medals, created, updated )
-			VALUES ( ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13 )
+		env.DB.prepare( `INSERT INTO players ( id, secret, name, number, rank, rep, rating, peak, races, wins, podiums, medals, created, updated, earned, dist, deliveries )
+			VALUES ( ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16 )
 			ON CONFLICT ( id ) DO UPDATE SET name = ?3, number = ?4, rank = ?5, rep = ?6, rating = ?7, peak = MAX( peak, ?8 ),
-				races = ?9, wins = ?10, podiums = ?11, medals = ?12, updated = ?13` )
-			.bind( id, hash, row.name, row.number, row.rank, row.rep, row.rating, row.peak, row.races, row.wins, row.podiums, row.medals, now ),
+				races = ?9, wins = ?10, podiums = ?11, medals = ?12, updated = ?13,
+				earned = MAX( earned, ?14 ), dist = MAX( dist, ?15 ), deliveries = MAX( deliveries, ?16 )` )
+			.bind( id, hash, row.name, row.number, row.rank, row.rep, row.rating, row.peak, row.races, row.wins, row.podiums, row.medals, now, row.earned, row.dist, row.deliveries ),
 		...laps.map( ( [ k, t ] ) => env.DB.prepare( `INSERT INTO laps ( track, player, time, at ) VALUES ( ?1, ?2, ?3, ?4 )
 			ON CONFLICT ( track, player ) DO UPDATE SET time = ?3, at = ?4 WHERE ?3 < laps.time` ).bind( k, id, t, now ) ),
 	];
 	await env.DB.batch( stmts );
-	const pos = await env.DB.prepare( `SELECT
-		( SELECT COUNT(*) FROM players WHERE races > 0 AND ( rating > ?1 OR ( rating = ?1 AND rep > ?2 ) ) ) + 1 AS position,
-		( SELECT COUNT(*) FROM players WHERE races > 0 ) AS total` ).bind( row.rating, row.rep ).first();
+	// your place: by rating once you've raced, by earnings before that (a new career, just named)
+	const pos = races > 0
+		? await env.DB.prepare( `SELECT
+			( SELECT COUNT(*) FROM players WHERE races > 0 AND ( rating > ?1 OR ( rating = ?1 AND rep > ?2 ) ) ) + 1 AS position,
+			( SELECT COUNT(*) FROM players WHERE races > 0 ) AS total` ).bind( row.rating, row.rep ).first()
+		: await env.DB.prepare( `SELECT
+			( SELECT COUNT(*) FROM players WHERE earned > ?1 OR ( earned = ?1 AND updated < ?2 ) ) + 1 AS position,
+			( SELECT COUNT(*) FROM players ) AS total` ).bind( row.earned, now ).first();
 	return { ok: true, name: row.name, position: pos.position, total: pos.total };
 
 }
 
-const COLS = 'id, name, number, rank, rep, rating, peak, races, wins, podiums, medals, updated';
+const COLS = 'id, name, number, rank, rep, rating, peak, races, wins, podiums, medals, updated, earned, dist, deliveries';
+// by: [ the tie-break, raced careers only ]
+const BOARDS = { rating: [ 'rep', true ], rep: [ 'rating', true ], earned: [ 'rep', false ], dist: [ 'earned', false ] };
 const pub = ( r, me ) => {
 
 	const { id, ...rest } = r;
@@ -142,20 +156,21 @@ const pub = ( r, me ) => {
 
 async function top( url, env ) {
 
-	const by = url.searchParams.get( 'by' ) === 'rep' ? 'rep' : 'rating';
-	const other = by === 'rep' ? 'rating' : 'rep';
+	const by = BOARDS[ url.searchParams.get( 'by' ) ] ? url.searchParams.get( 'by' ) : 'rating';
+	const [ other, raced ] = BOARDS[ by ];
+	const where = raced ? 'races > 0' : '1 = 1';
 	const limit = Math.max( 1, Math.min( 100, Number( url.searchParams.get( 'limit' ) ) || 50 ) );
 	const me = url.searchParams.get( 'me' ) || '';
-	const { results } = await env.DB.prepare( `SELECT ${ COLS } FROM players WHERE races > 0 ORDER BY ${ by } DESC, ${ other } DESC, updated ASC LIMIT ?` ).bind( limit ).all();
+	const { results } = await env.DB.prepare( `SELECT ${ COLS } FROM players WHERE ${ where } ORDER BY ${ by } DESC, ${ other } DESC, updated ASC LIMIT ?` ).bind( limit ).all();
 	const rows = results.map( ( r, i ) => ( { position: i + 1, ...pub( r, me ) } ) );
-	const total = ( await env.DB.prepare( 'SELECT COUNT(*) AS n FROM players WHERE races > 0' ).first() ).n;
+	const total = ( await env.DB.prepare( `SELECT COUNT(*) AS n FROM players WHERE ${ where }` ).first() ).n;
 	let you = null;
 	if ( me && ! rows.some( ( r ) => r.me ) ) {
 
-		const m = await env.DB.prepare( `SELECT ${ COLS } FROM players WHERE id = ? AND races > 0` ).bind( me ).first();
+		const m = await env.DB.prepare( `SELECT ${ COLS } FROM players WHERE id = ? AND ${ where }` ).bind( me ).first();
 		if ( m ) {
 
-			const p = await env.DB.prepare( `SELECT COUNT(*) + 1 AS p FROM players WHERE races > 0 AND ( ${ by } > ?1 OR ( ${ by } = ?1 AND ${ other } > ?2 ) )` ).bind( m[ by ], m[ other ] ).first();
+			const p = await env.DB.prepare( `SELECT COUNT(*) + 1 AS p FROM players WHERE ${ where } AND ( ${ by } > ?1 OR ( ${ by } = ?1 AND ${ other } > ?2 ) )` ).bind( m[ by ], m[ other ] ).first();
 			you = { position: p.p, ...pub( m, me ) };
 
 		}

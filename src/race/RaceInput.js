@@ -6,6 +6,7 @@
 //   nitrous    Shift / Space / A      trim down / up   Q / E, LB / RB
 //   camera     C / V / Y              look back        B (hold) / right stick click
 //   reset      R / X                  pause            Esc / Start (P stays photo mode)
+//   job 1 2 3  1 2 3 / d-pad up, left, right (a delivery offer at a dock)
 
 export class RaceInput {
 
@@ -49,7 +50,7 @@ export class RaceInput {
 		};
 
 		const pad = this._pad();
-		let pTrimD = false, pTrimU = false, pCam = false, pReset = false, pPause = false;
+		let pTrimD = false, pTrimU = false, pCam = false, pReset = false, pPause = false, pJob = [ false, false, false ];
 		if ( pad ) {
 
 			const b = ( i ) => pad.buttons[ i ] ? pad.buttons[ i ].value || ( pad.buttons[ i ].pressed ? 1 : 0 ) : 0;
@@ -60,6 +61,7 @@ export class RaceInput {
 			nitro = nitro || b( 0 ) > 0.5;
 			look = look || b( 11 ) > 0.5;
 			pTrimD = b( 4 ) > 0.5; pTrimU = b( 5 ) > 0.5; pCam = b( 3 ) > 0.5; pReset = b( 2 ) > 0.5; pPause = b( 9 ) > 0.5;
+			pJob = [ b( 12 ) > 0.5, b( 14 ) > 0.5, b( 15 ) > 0.5 ];
 
 		}
 
@@ -68,12 +70,14 @@ export class RaceInput {
 		hit( 'camera', k( 'KeyC' ) || k( 'KeyV' ) || pCam );
 		hit( 'reset', k( 'KeyR' ) || pReset );
 		hit( 'pause', k( 'Escape' ) || pPause );
+		for ( let i = 0; i < 3; i ++ ) hit( 'job' + i, k( 'Digit' + ( i + 1 ) ) || k( 'Numpad' + ( i + 1 ) ) || pJob[ i ] );
 		s.throttle = thr;
 		s.brake = brk;
 		s.steer = Math.max( - 1, Math.min( 1, steer ) );
 		s.nitro = !! nitro;
 		s.lookBack = !! look;
 		s.trimDown = edge.trimDown; s.trimUp = edge.trimUp; s.camera = edge.camera; s.reset = edge.reset; s.pause = edge.pause;
+		s.job = edge.job0 ? 0 : edge.job1 ? 1 : edge.job2 ? 2 : - 1;
 		s.any = thr > 0 || brk > 0 || steer !== 0;
 		s.pad = !! pad;
 		return s;

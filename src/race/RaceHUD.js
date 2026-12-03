@@ -1,6 +1,7 @@
 import { VEHICLES, CLASSES, MPH } from './Vehicles.js';
 import { craftStats } from './Upgrades.js';
 import { fmt, ordinal } from './RaceGame.js';
+import { DOCK_BY_ID, fmtTime, jobPay } from './Deliveries.js';
 import './race.css';
 
 // The race HUD (DOM over the canvas):
@@ -63,7 +64,19 @@ export class RaceHUD {
 		this.mapEl.width = 220; this.mapEl.height = 220;
 		// ---- hints
 		this.keysEl = h( 'div', 'ws-keys ws-glass', `<span><kbd>W</kbd><kbd>S</kbd> throttle / brake</span><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>Shift</kbd> nitrous</span><span><kbd>Q</kbd><kbd>E</kbd> trim</span><span><kbd>C</kbd> camera</span><span><kbd>B</kbd> look back</span><span><kbd>R</kbd> reset</span><span><kbd>Esc</kbd> pause</span>` );
-		root.append( this.posEl, this.fuelEl, this.board, this.gateEl, this.flashEl, this.warnEl, this.gauge, this.mapEl, this.keysEl );
+		// ---- the right-hand side: your sponsor's badge and zone, the delivery job (free ride)
+		this.sideEl = h( 'div', 'ws-side' );
+		this.spEl = h( 'div', 'ws-spon ws-glass' );
+		this.jobEl = h( 'div', 'ws-job ws-glass' );
+		this.spEl.hidden = this.jobEl.hidden = true;
+		this.sideEl.append( this.spEl, this.jobEl );
+		this.jobEl.addEventListener( 'click', ( e ) => {
+
+			const row = e.target.closest( '[data-offer]' );
+			if ( row ) game.deliveries.accept( Number( row.dataset.offer ) );
+
+		} );
+		root.append( this.posEl, this.fuelEl, this.board, this.gateEl, this.flashEl, this.warnEl, this.gauge, this.mapEl, this.keysEl, this.sideEl );
 		this.needle = this.gauge.querySelector( '.ws-needle' );
 		this.spdEl = this.gauge.querySelector( '.ws-spd' );
 		this.unitEl = this.gauge.querySelector( '.ws-unit' );
@@ -136,6 +149,82 @@ export class RaceHUD {
 		this.ticks.innerHTML = svg;
 		const def = VEHICLES[ id ];
 		this.nameEl.innerHTML = `<i style="background:${ CLASSES[ def.class ].color }"></i>${ def.name }`;
+
+	}
+
+	// an arrow toward world point (x, z) relative to the camera's heading
+	_arrow( x, z ) {
+
+		const g = this.game, b = g.app.boatCtl, cam = g.app.camera;
+		cam.getWorldDirection( this._dir2 || ( this._dir2 = cam.position.clone() ) );
+		const rel = Math.atan2( x - b.position.x, z - b.position.z ) - Math.atan2( this._dir2.x, this._dir2.z );
+		return `<svg viewBox="-20 -20 40 40" class="ws-arrow" style="transform:rotate(${ ( - rel * 180 / Math.PI ).toFixed( 0 ) }deg)"><path d="M0,-16 L11,8 L0,3 L-11,8 Z"/></svg>`;
+
+	}
+
+	_dist( m ) {
+
+		return this.game.state.settings.units === 'mph' ? `${ ( m / 1609.34 ).toFixed( m < 1609 ? 2 : 1 ) } mi` : `${ ( m / 1000 ).toFixed( m < 1000 ? 2 : 1 ) } km`;
+
+	}
+
+	_side() {
+
+		const g = this.game;
+		const money = ( v ) => '$' + Math.round( v ).toLocaleString( 'en-US' );
+		// the sponsor
+		const sp = g.mode !== 'menu' && g.sponsorRide.info;
+		this.spEl.hidden = ! sp;
+		if ( sp ) {
+
+			const z = sp.zone;
+			let line;
+			if ( ! sp.covered ) line = `<span class="dim">They don’t back this craft</span>`;
+			else if ( sp.inside ) line = `<span class="in">● In ${ z.name }</span> ${ money( sp.perKm ) }/km${ sp.mph < sp.minMph ? ' · get moving' : '' }`;
+			else line = `${ this._arrow( z.x, z.z ) }<span>${ z.name } · ${ this._dist( Math.max( 0, sp.dist - z.r ) ) }</span>`;
+			this.spEl.style.setProperty( '--c', sp.color );
+			this.spEl.innerHTML = `<div class="ws-spon-name"><i></i>${ sp.name }</div><div class="ws-spon-line">${ line }</div>
+				<div class="ws-spon-sub">${ sp.km.toFixed( 1 ) } km · ${ money( sp.earned ) } earned${ sp.next ? ` · next: ${ sp.next[ 0 ] } mph +${ money( sp.next[ 1 ] ) }` : '' }</div>`;
+
+		}
+
+		// the delivery
+		const d = g.deliveries.hud();
+		this.jobEl.hidden = ! d;
+		if ( ! d ) return;
+		if ( d.kind === 'job' ) {
+
+			const j = d.job;
+			const est = jobPay( j, j.t, j.cond );
+			const late = d.left < 0;
+			this.jobEl.className = 'ws-job ws-glass job';
+			this.jobEl.innerHTML = `<div class="ws-card-kicker">Delivery · ${ j.name }${ j.fragile ? ' · <b class="frag">FRAGILE</b>' : '' }${ j.urgent ? ' · urgent' : '' }</div>
+				<div class="ws-job-to">${ this._arrow( d.to.x, d.to.z ) }<div><b>${ d.to.name }</b><span>${ this._dist( d.dist ) }</span></div></div>
+				<div class="ws-job-row"><span class="${ late ? 'late' : '' }">${ late ? 'LATE ' + fmtTime( - d.left ) : fmtTime( d.left ) + ' left' }</span><span>${ money( est.pay ) } now</span></div>
+				${ j.fragile ? `<div class="ws-job-cond"><i style="width:${ ( j.cond * 100 ).toFixed( 0 ) }%"></i></div>` : '' }
+				<div class="ws-job-hint">Pull up slowly at the green beam · Esc to abandon</div>`;
+
+		} else if ( d.kind === 'offers' ) {
+
+			this.jobEl.className = 'ws-job ws-glass offers';
+			this.jobEl.innerHTML = `<div class="ws-card-kicker">${ d.dock.name } · jobs · ${ d.slots } cargo slot${ d.slots === 1 ? '' : 's' }</div>` + d.offers.map( ( o, i ) => {
+
+				const fits = o.size <= d.slots;
+				return `<div class="ws-offer${ fits ? '' : ' no' }" data-offer="${ i }"><kbd>${ i + 1 }</kbd><div><b>${ o.name }</b><span>to ${ DOCK_BY_ID[ o.to ].name } · ${ this._dist( o.dist ) } · ${ fmtTime( o.limit ) }${ o.fragile ? ' · fragile' : '' }${ fits ? '' : ` · needs ${ o.size } slots` }</span></div><em>${ money( o.base ) }</em></div>`;
+
+			} ).join( '' ) + `<div class="ws-job-hint">Optional side jobs: they pay, nothing in the career needs them</div>`;
+
+		} else if ( d.kind === 'dock' ) {
+
+			this.jobEl.className = 'ws-job ws-glass mini';
+			this.jobEl.innerHTML = `<div class="ws-card-kicker">${ d.dock.name }</div><div class="ws-job-hint">Slow down to see the jobs here</div>`;
+
+		} else {
+
+			this.jobEl.className = 'ws-job ws-glass mini';
+			this.jobEl.innerHTML = `<div class="ws-job-to">${ this._arrow( d.dock.x, d.dock.z ) }<div><b>${ d.dock.name }</b><span>${ this._dist( d.dist ) } · delivery jobs (blue beams)</span></div></div>`;
+
+		}
 
 	}
 
@@ -214,6 +303,14 @@ export class RaceHUD {
 		// ---- warnings
 		this._warnT -= dt;
 		this.warnEl.className = 'ws-warn' + ( this._warnT > 0 ? ' on' : '' );
+		this._sideT = ( this._sideT || 0 ) - dt;
+		if ( this._sideT <= 0 ) {
+
+			this._sideT = 0.15;
+			this._side();
+
+		}
+
 		const race = g.race;
 		if ( ! race ) return;
 		const p = g.player, path = race.path;

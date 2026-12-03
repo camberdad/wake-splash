@@ -1,7 +1,9 @@
 import { VEHICLES, VEHICLE_ORDER, CLASSES, LIVERY_STYLES, PAINT_SWATCHES } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { FORMATS, RANKS, rankFor, TRACK_REGION } from './Events.js';
-import { REGIONS, REGION, SERIES, SERIES_BY_ID, SPONSORS, SPONSOR_BY_ID, GOAL_TEXT, TARGET_TEXT, regionEvents, regionOpen, regionProgress, seriesStandings, seriesRoster, sponsorClasses } from './Career.js';
+import { REGIONS, REGION, SERIES, SERIES_BY_ID, SPONSORS, SPONSOR_BY_ID, GOAL_TEXT, TARGET_TEXT, RIDE_EVERY_KM, regionEvents, regionOpen, regionProgress, seriesStandings, seriesRoster, sponsorClasses, sponsorZone } from './Career.js';
+import { DOCKS, DOCK_BY_ID, makeOffers, fmtTime } from './Deliveries.js';
+import { cleanName } from './Leaderboard.js';
 import { CoursePath } from './Course.js';
 import { UPGRADES, UPGRADE_ORDER, craftStats, statBars, upgradeAllowed } from './Upgrades.js';
 import { fmt, ordinal } from './RaceGame.js';
@@ -16,7 +18,9 @@ import { VERSION } from '../version.js';
 //   garage    your craft: choose one, fit performance parts, paint it, sell it
 //   dealer    every craft for sale: stats, preview it in the water, take a test ride, buy it
 //   settings  difficulty, units, camera, sound, graphics; reset the career
-//   pause     resume, restart, quit (in a race / free ride)
+//   welcome   a new career: pick your racer name (it goes on the online leaderboard)
+//   jobs      the optional delivery side jobs: the docks, offers, your delivery stats
+//   pause     resume, restart, quit (in a race / free ride), abandon a delivery
 //   results   the finishing order, times, your prize
 
 const h = ( tag, cls, html ) => {
@@ -105,6 +109,8 @@ export class RaceMenu {
 
 	show( screen, data ) {
 
+		// a new career names its racer first
+		if ( ! this.state.name && screen !== 'welcome' && screen !== 'pause' && screen !== 'results' ) screen = 'welcome';
 		this.visible = true;
 		this.screen = screen;
 		this.root.classList.remove( 'hidden' );
@@ -153,6 +159,7 @@ export class RaceMenu {
 			} ),
 			this.btn( '<b>Dealership</b><span>Buy, or test ride any craft for free</span>', 'big', () => this.show( 'dealer' ) ),
 			this.btn( '<b>Free Ride</b><span>Take your craft out on the water</span>', 'big', () => g.freeRide() ),
+			this.btn( '<b>Side Jobs</b><span>Optional deliveries round the island for extra cash</span>', 'big', () => this.show( 'jobs' ) ),
 			this.btn( '<b>Career Stats</b><span>Your rank, rating, records and races</span>', 'big', () => this.show( 'stats' ) ),
 			this.btn( '<b>Leaderboard</b><span>Compare ranks and lap times online</span>', 'big', () => this.show( 'leaderboard' ) ),
 			this.btn( '<b>Settings</b><span>Difficulty, sound, graphics, save backup</span>', 'big', () => this.show( 'settings' ) ),
@@ -166,7 +173,15 @@ export class RaceMenu {
 			<div class="ws-prof-stats"><span><b>${ st.stats.races }</b> races</span><span><b>${ st.stats.wins }</b> wins</span><span><b>${ st.stats.podiums }</b> podiums</span><span><b>${ money( st.stats.earned ) }</b> earned</span></div>`;
 		prof.querySelector( '.ws-in-name' ).addEventListener( 'change', ( e ) => {
 
-			st.name = e.target.value.trim().slice( 0, 16 );
+			const n = cleanName( e.target.value );
+			if ( n.length < 2 ) {
+
+				e.target.value = st.name;
+				return this.toast( 'A racer name needs 2 to 16 letters' );
+
+			}
+
+			st.name = e.target.value = n;
 			st.save();
 			// on the leaderboard: the new name goes up with it
 			if ( g.board.joined ) g.board.submit().catch( ( err ) => this.toast( err.message ) );
@@ -223,7 +238,7 @@ export class RaceMenu {
 				<span><b>${ def.propulsion === 'jet' ? 'Jet' : def.propulsion === 'surface' ? 'Surface' : def.propulsion === 'sterndrive' ? 'Sterndrive' : def.propulsion === 'outboard' ? 'Outboard' : 'Shaft' }</b>drive</span>
 			</div>
 			<div class="ws-bars">
-				${ this.bar( 'Top speed', bars.speed ) }${ this.bar( 'Acceleration', bars.accel ) }${ this.bar( 'Handling', bars.handling ) }${ this.bar( 'Nitrous', bars.boost ) }
+				${ this.bar( 'Top speed', bars.speed ) }${ this.bar( 'Acceleration', bars.accel ) }${ this.bar( 'Handling', bars.handling ) }${ this.bar( 'Nitrous', bars.boost ) }${ this.bar( 'Toughness', Math.min( 1, ( def.tough || 1 ) / 1.6 ) ) }${ this.bar( `Cargo · ${ def.cargo ?? 1 } slot${ ( def.cargo ?? 1 ) === 1 ? '' : 's' }`, Math.min( 1, ( def.cargo ?? 1 ) / 6 ) ) }
 			</div>`;
 		if ( actions ) {
 
@@ -667,6 +682,15 @@ export class RaceMenu {
 		head.append( this.back( 'events' ), h( 'h2', '', 'Sponsors' ) );
 		el.append( head );
 		const goals = ( sp ) => Object.entries( sp.goals ).map( ( [ k, v ] ) => `<li>${ GOAL_TEXT[ k ] }: <b>${ Math.round( v * 100 ) }%</b> of the winner’s prize</li>` ).join( '' );
+		const zoneText = ( sp, ride = null ) => {
+
+			const z = sponsorZone( sp );
+			const got = ride ? ride.speeds || [] : [];
+			return `<div class="ws-sp-zone"><span class="ws-card-kicker">Home zone · ${ z.name }</span>
+				<span>Riding there pays <b>${ money( sp.ride.km ) }/km</b>, <b>${ money( sp.ride.every ) }</b> every ${ RIDE_EVERY_KM } km</span>
+				<span>Top speed there: ${ sp.ride.speeds.map( ( [ m, v ] ) => `<b class="${ got.includes( m ) ? 'got' : '' }">${ m } mph → ${ money( v ) }</b>` ).join( ' · ' ) }</span></div>`;
+
+		};
 		const target = ( sp ) => {
 
 			const [ k, v ] = Object.entries( sp.target ).find( ( [ q ] ) => q !== 'bonus' );
@@ -685,7 +709,8 @@ export class RaceMenu {
 				<p>${ cur.blurb }</p>
 				<ul>${ goals( cur ) }</ul>
 				<div class="ws-ev-money"><span>Races left <b>${ c.left } / ${ cur.races }</b></span><span>Earned <b>${ money( c.earned ) }</b></span><span>Target <b>${ Math.min( c.tally[ tk ], tv ) } / ${ tv } ${ TARGET_TEXT[ tk ] }</b>${ c.hit ? ' ✓' : ` → ${ money( cur.target.bonus ) }` }</span></div>
-				<p class="ws-note">Counts races in ${ sponsorClasses( cur ) }.</p>`;
+				${ zoneText( cur, c.ride ) }
+				<p class="ws-note">Counts races in ${ sponsorClasses( cur ) }. Zone pay so far: <b>${ money( ( c.ride && c.ride.earned ) || 0 ) }</b> over ${ ( ( ( c.ride && c.ride.m ) || 0 ) / 1000 ).toFixed( 1 ) } km. Their decal is on your craft.</p>`;
 			const end = this.btn( 'End the contract', 'ghost danger small', () => {
 
 				if ( ! confirm( `End your contract with ${ cur.name }? You keep what they've paid, and lose the rest.` ) ) return;
@@ -696,7 +721,7 @@ export class RaceMenu {
 			box.append( end );
 			el.append( box );
 
-		} else el.append( h( 'p', 'ws-note', 'Sign with a sponsor: a signing fee now, a bonus for every race that meets their goals, and a big one for hitting their target before the contract runs out. One at a time.' ) );
+		} else el.append( h( 'p', 'ws-note', 'Sign with a sponsor: a signing fee now, a bonus for every race that meets their goals, a big one for hitting their target before the contract runs out, and pay for every kilometre you ride in their home zone (free ride or racing). One at a time; switch whenever you like.' ) );
 
 		const grid = h( 'div', 'ws-sponsors' );
 		for ( const sp of SPONSORS ) {
@@ -709,10 +734,22 @@ export class RaceMenu {
 				<p>${ sp.blurb }</p>
 				<ul>${ goals( sp ) }</ul>
 				<div class="ws-ev-money"><span>Signing <b>${ money( sp.sign ) }</b></span><span>${ sp.races } races</span><span>${ tv } ${ TARGET_TEXT[ tk ] } → <b>${ money( sp.target.bonus ) }</b></span></div>
+				${ zoneText( sp ) }
 				<p class="ws-note">${ sponsorClasses( sp ) }${ st.sponsorsDone[ sp.id ] ? ` · ${ st.sponsorsDone[ sp.id ] } contract${ st.sponsorsDone[ sp.id ] > 1 ? 's' : '' } done` : '' }</p>`;
 			const act = h( 'div', 'ws-ev-act' );
 			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ rankFor( sp.rep ).color }">${ rankFor( sp.rep ).name }</b> (${ sp.rep } rep)` ) );
-			else if ( cur ) act.append( h( 'span', 'ws-lock', cur.id === sp.id ? 'Your sponsor' : 'One sponsor at a time' ) );
+			else if ( cur && cur.id === sp.id ) act.append( h( 'span', 'ws-lock', 'Your sponsor' ) );
+			else if ( cur ) act.append( this.btn( `Switch · +${ money( sp.sign ) }`, 'chip', () => {
+
+				if ( ! confirm( `Tear up your contract with ${ cur.name } and sign with ${ sp.name }? You keep what ${ cur.name } paid; the rest of their contract is gone.` ) ) return;
+				if ( st.switchSponsor( sp.id ) ) {
+
+					this.toast( `Signed with ${ sp.name }: +${ money( sp.sign ) }` );
+					this.show( 'sponsors' );
+
+				}
+
+			} ) );
 			else act.append( this.btn( `Sign · +${ money( sp.sign ) }`, 'primary', () => {
 
 				if ( st.signSponsor( sp.id ) ) {
@@ -1281,7 +1318,7 @@ export class RaceMenu {
 		wrap.append( join );
 		// the boards
 		const tabs = h( 'div', 'ws-tabs small' );
-		const TABS = [ [ 'rating', 'Rating' ], [ 'rep', 'Reputation' ], [ 'laps', 'Lap times' ] ];
+		const TABS = [ [ 'rating', 'Rating' ], [ 'rep', 'Reputation' ], [ 'earned', 'Earnings' ], [ 'dist', 'Distance' ], [ 'laps', 'Lap times' ] ];
 		if ( ! this.lbTab ) this.lbTab = 'rating';
 		for ( const [ k, name ] of TABS ) tabs.append( this.btn( name, 'tab' + ( k === this.lbTab ? ' on' : '' ), () => {
 
@@ -1320,9 +1357,11 @@ export class RaceMenu {
 			board.top( by ).then( ( d ) => {
 
 				if ( ! live() ) return;
-				const hd = `<div class="ws-lb-row hd"><span>#</span><span class="n">No.</span><span>Racer</span><span>Rank</span><span>${ by === 'rep' ? 'Rep' : 'Rating' }</span><span>Races</span><span>Wins</span></div>`;
-				const cols = ( r ) => [ esc( r.rank ), `<b>${ by === 'rep' ? r.rep : r.rating }</b>`, r.races, r.wins ];
-				panel.innerHTML = `<div class="ws-card-kicker">${ by === 'rep' ? 'By reputation' : 'By rating' } · ${ d.total } racer${ d.total === 1 ? '' : 's' }</div>` + ( d.rows.length
+				const LBL = { rating: [ 'Rating', 'By rating' ], rep: [ 'Rep', 'By reputation' ], earned: [ 'Earned', 'By career earnings' ], dist: [ 'Distance', 'By distance on the water' ] }[ by ];
+				const val = ( r ) => by === 'earned' ? money( r.earned || 0 ) : by === 'dist' ? `${ ( ( r.dist || 0 ) / ( st.settings.units === 'mph' ? 1609.34 : 1000 ) ).toFixed( 1 ) } ${ st.settings.units === 'mph' ? 'mi' : 'km' }` : by === 'rep' ? r.rep : r.rating;
+				const hd = `<div class="ws-lb-row hd"><span>#</span><span class="n">No.</span><span>Racer</span><span>Rank</span><span>${ LBL[ 0 ] }</span><span>Races</span><span>Wins</span></div>`;
+				const cols = ( r ) => [ esc( r.rank ), `<b>${ val( r ) }</b>`, r.races, r.wins ];
+				panel.innerHTML = `<div class="ws-card-kicker">${ LBL[ 1 ] } · ${ d.total } racer${ d.total === 1 ? '' : 's' }</div>` + ( d.rows.length
 					? hd + d.rows.map( ( r ) => row( r, cols( r ) ) ).join( '' ) + ( d.you ? '<div class="ws-lb-gap">⋯</div>' + row( d.you, cols( d.you ) ) : '' )
 					: '<p class="ws-note">No one on the board yet. Join and race to be the first.</p>' );
 
@@ -1389,6 +1428,129 @@ export class RaceMenu {
 
 	}
 
+	// ---------------------------------------------------------------- welcome (a new career)
+
+	screen_welcome( el ) {
+
+		const st = this.state, g = this.game;
+		const box = h( 'div', 'ws-welcome ws-glass' );
+		box.innerHTML = `
+			<div class="ws-card-kicker">New career</div>
+			<h2>Who’s racing?</h2>
+			<p>Pick your racer name: 2 to 16 letters, numbers, spaces, dots, dashes or apostrophes. It’s painted on your results and goes up on the online leaderboard (rating, reputation, earnings, distance, lap times) as soon as you start. Nothing personal is sent, and you can leave the board in Leaderboard.</p>
+			<div class="ws-welcome-form">
+				<label>Racer name<input class="ws-w-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="e.g. Salt Runner"/></label>
+				<label>Number<input class="ws-w-num" type="number" min="1" max="99" value="${ st.number }"/></label>
+			</div>
+			<div class="ws-welcome-msg"></div>`;
+		const input = box.querySelector( '.ws-w-name' ), num = box.querySelector( '.ws-w-num' ), msg = box.querySelector( '.ws-welcome-msg' );
+		const check = () => {
+
+			const n = cleanName( input.value );
+			const bad = input.value.trim() && n !== input.value.trim().replace( /\s+/g, ' ' );
+			msg.textContent = ! input.value.trim() ? '' : n.length < 2 ? 'At least 2 letters' : bad ? `Will be saved as “${ n }”` : '';
+			go.disabled = n.length < 2;
+			return n;
+
+		};
+
+		const go = this.btn( 'Start racing', 'primary big', async () => {
+
+			const n = check();
+			if ( n.length < 2 ) return;
+			go.disabled = true;
+			st.number = Math.max( 1, Math.min( 99, Number( num.value ) | 0 ) || 7 );
+			msg.textContent = 'Putting you on the leaderboard…';
+			const r = await g.board.register( n );
+			if ( r.error ) {
+
+				// the board refused the name: pick another
+				msg.textContent = r.error;
+				go.disabled = false;
+				input.focus();
+				return;
+
+			}
+
+			this.toast( r.offline ? `Welcome, ${ st.name }. You’ll appear on the leaderboard once you’re online.` : `Welcome, ${ st.name }: you’re on the leaderboard (#${ r.position } of ${ r.total })` );
+			this.show( 'main' );
+
+		} );
+		go.disabled = true;
+		input.addEventListener( 'input', check );
+		for ( const e of [ input, num ] ) e.addEventListener( 'keydown', ( ev ) => {
+
+			ev.stopPropagation();
+			if ( ev.key === 'Enter' ) go.click();
+
+		} );
+		box.append( go );
+		el.append( box );
+		setTimeout( () => input.focus(), 50 );
+
+	}
+
+	// ---------------------------------------------------------------- side jobs (deliveries)
+
+	screen_jobs( el ) {
+
+		const st = this.state, g = this.game;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Side Jobs' ) );
+		el.append( head );
+		const D = st.deliveries;
+		const def = VEHICLES[ st.selected ];
+		const slots = def.cargo ?? 1;
+		if ( ! DOCK_BY_ID[ this.jobDock ] ) this.jobDock = 'harbour';
+		const wrap = h( 'div', 'ws-jobs' );
+		const intro = h( 'div', 'ws-jobs-intro ws-glass' );
+		intro.innerHTML = `<div class="ws-card-kicker">Deliveries · optional</div>
+			<p>Pick up cargo at a dock and run it to another before the clock runs out. Faster pays more (up to +50%); late pays less. Fragile cargo pays for the shape it arrives in: hard landings cost it. In free ride, pull up slowly at any blue beam to see its jobs (keys <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>). None of the career depends on them: they’re extra cash.</p>
+			<div class="ws-ev-money"><span>Delivered <b>${ D.done }</b></span><span>Lost <b>${ D.failed }</b></span><span>Earned <b>${ money( D.earned ) }</b></span><span>Best job <b>${ money( D.best ) }</b></span></div>
+			<p class="ws-note">Your ${ esc( def.name ) } carries <b>${ slots }</b> cargo slot${ slots === 1 ? '' : 's' }. Boats like the Bluefin 34 CC or the Old Faithful carry the big loads.</p>`;
+		wrap.append( intro );
+		const body = h( 'div', 'ws-jobs-body' );
+		const list = h( 'div', 'ws-strip col' );
+		for ( const d of DOCKS ) list.append( this.btn( `<b>${ esc( d.name ) }</b>`, 'chip wide' + ( d.id === this.jobDock ? ' on' : '' ), () => {
+
+			this.jobDock = d.id;
+			this._offers = null;
+			this.show( 'jobs' );
+
+		} ) );
+		body.append( list );
+		const card = h( 'div', 'ws-jobs-offers ws-glass' );
+		const dock = DOCK_BY_ID[ this.jobDock ];
+		if ( ! this._offers || this._offers.from !== dock.id ) this._offers = { from: dock.id, list: makeOffers( dock.id ) };
+		card.innerHTML = `<div class="ws-card-kicker">Jobs at ${ esc( dock.name ) }</div>`;
+		for ( const o of this._offers.list ) {
+
+			const fits = o.size <= slots;
+			const row = h( 'div', 'ws-offer big' + ( fits ? '' : ' no' ), `<div><b>${ esc( o.name ) }</b><span>to ${ esc( DOCK_BY_ID[ o.to ].name ) } · ${ ( o.dist / 1000 ).toFixed( 1 ) } km · ${ fmtTime( o.limit ) } · ${ o.size } slot${ o.size === 1 ? '' : 's' }${ o.fragile ? ' · fragile' : '' }${ o.urgent ? ' · urgent' : '' }</span></div><em>${ money( o.base ) }</em>` );
+			row.append( fits ? this.btn( 'Take it', 'chip on', async () => {
+
+				await g.freeRide( null, { dock: dock.id } );
+				g.deliveries.accept( o );
+
+			} ) : h( 'span', 'ws-lock', `needs ${ o.size } slots` ) );
+			card.append( row );
+
+		}
+
+		const act = h( 'div', 'ws-ev-act' );
+		act.append( this.btn( 'New jobs', 'chip', () => {
+
+			this._offers = null;
+			this.show( 'jobs' );
+
+		} ), this.btn( `Ride out from ${ esc( dock.name ) }`, 'chip', () => g.freeRide( null, { dock: dock.id } ) ) );
+		card.append( act );
+		body.append( card );
+		wrap.append( body );
+		el.append( wrap );
+
+	}
+
 	// ---------------------------------------------------------------- pause
 
 	screen_pause( el ) {
@@ -1407,6 +1569,13 @@ export class RaceMenu {
 
 			g.togglePause( false );
 			g.respawn();
+
+		} ) );
+		if ( g.deliveries.job ) box.append( this.btn( `Abandon the delivery (${ esc( g.deliveries.job.name ) })`, 'big ghost danger', () => {
+
+			if ( ! confirm( 'Abandon this delivery? It counts as a lost job; there is no penalty beyond that.' ) ) return;
+			g.deliveries.abandon();
+			this.show( 'pause' );
 
 		} ) );
 		box.append( this.btn( g.race ? 'Retire to the menu' : 'Back to the menu', 'big ghost', () => g.toMenu() ) );

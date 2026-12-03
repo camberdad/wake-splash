@@ -437,3 +437,63 @@ div.ws-warn span { font: 600 14px var(--ws-cond); letter-spacing: 0.1em; }
 	.ws-cmap-c { max-width: 420px; margin: 0 auto; }
 	.ws-series-page { flex-direction: column; }
 }
+
+/* ---- v1.6: your sponsor's badge and zone, the delivery job (HUD, right-hand side) */
+.ws-side { position: absolute; right: 18px; top: 74px; width: 290px; display: flex; flex-direction: column; gap: 10px; }
+.ws-spon { padding: 9px 12px; display: grid; gap: 3px; border-left: 4px solid var(--c, #fff); font-family: var(--ws-cond); }
+.ws-spon-name { display: flex; align-items: center; gap: 7px; font: 700 14px var(--ws-cond); letter-spacing: 0.06em; text-transform: uppercase; color: var(--c, #fff); }
+.ws-spon-name i { width: 9px; height: 9px; border-radius: 2px; background: var(--c, #fff); transform: rotate(45deg); }
+.ws-spon-line { display: flex; align-items: center; gap: 6px; font: 600 14px var(--ws-cond); }
+.ws-spon-line .in { color: var(--ws-aqua); }
+.ws-spon-line .dim, .ws-spon-sub { color: var(--ws-dim); }
+.ws-spon-sub { font-size: 12px; }
+.ws-side .ws-arrow { width: 22px; height: 22px; flex: none; fill: var(--ws-cyan); transition: transform 0.15s; }
+.ws-job { padding: 10px 12px; display: grid; gap: 6px; pointer-events: auto; }
+.ws-job .ws-card-kicker { margin: 0; }
+.ws-job .frag { color: var(--ws-hot); }
+.ws-job-to { display: flex; align-items: center; gap: 10px; }
+.ws-job-to .ws-arrow { width: 30px; height: 30px; fill: var(--ws-aqua); }
+.ws-job-to b { display: block; font: 400 18px var(--ws-disp); font-style: italic; }
+.ws-job-to span { font: 600 13px var(--ws-cond); color: var(--ws-dim); }
+.ws-job-row { display: flex; justify-content: space-between; font: 700 16px var(--ws-cond); }
+.ws-job-row .late { color: var(--ws-hot); }
+.ws-job-cond { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.ws-job-cond i { display: block; height: 100%; background: linear-gradient(90deg, var(--ws-hot), var(--ws-gold) 50%, var(--ws-aqua)); }
+.ws-job-hint { font: 500 11.5px Inter, sans-serif; color: var(--ws-dim); }
+.ws-offer { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 9px; background: rgba(255, 255, 255, 0.05); cursor: pointer; }
+.ws-offer:hover { background: rgba(61, 224, 255, 0.14); }
+.ws-offer b { display: block; font: 700 14px var(--ws-cond); }
+.ws-offer span { display: block; font: 500 12px var(--ws-cond); color: var(--ws-dim); }
+.ws-offer em { font: 700 15px var(--ws-cond); font-style: normal; color: var(--ws-gold); }
+.ws-offer.no { opacity: 0.5; cursor: default; }
+.ws-offer.big { grid-template-columns: 1fr auto auto; padding: 10px 12px; cursor: default; }
+.ws-hud[data-mode="menu"] .ws-side { display: none; }
+
+/* the welcome (a new career's racer name) */
+.ws-menu[data-screen="welcome"] .ws-scrim { background: rgba(4, 10, 18, 0.55); }
+.ws-welcome { margin: auto; width: min(560px, calc(100vw - 32px)); padding: 26px 28px; display: grid; gap: 12px; pointer-events: auto; }
+.ws-welcome h2 { margin: 0; font: 400 40px var(--ws-disp); font-style: italic; }
+.ws-welcome p { margin: 0; font: 400 13.5px/1.5 Inter, sans-serif; color: var(--ws-dim); }
+.ws-welcome-form { display: grid; grid-template-columns: 1fr 90px; gap: 10px; }
+.ws-welcome label { display: flex; flex-direction: column; gap: 5px; font: 700 11px var(--ws-cond); letter-spacing: 0.14em; color: var(--ws-dim); text-transform: uppercase; }
+.ws-welcome input { height: 42px; border-radius: 10px; border: 1px solid var(--ws-line); background: rgba(0, 0, 0, 0.35); color: #fff; padding: 0 12px; font: 600 18px Inter, sans-serif; outline: none; }
+.ws-welcome input:focus { border-color: var(--ws-cyan); }
+.ws-welcome-msg { min-height: 18px; font: 600 13px var(--ws-cond); color: var(--ws-gold); }
+.ws-welcome .ws-btn.big { justify-self: start; }
+.ws-welcome .ws-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* side jobs */
+.ws-jobs { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; pointer-events: auto; padding-bottom: 20px; }
+.ws-jobs-intro { padding: 14px 16px; display: grid; gap: 6px; }
+.ws-jobs-intro p { margin: 0; font: 400 13px/1.5 Inter, sans-serif; color: var(--ws-dim); }
+.ws-jobs-body { display: flex; gap: 14px; align-items: flex-start; }
+.ws-jobs-offers { flex: 1; padding: 14px 16px; display: grid; gap: 8px; }
+.ws-sp-zone { display: grid; gap: 2px; padding: 8px 10px; border-radius: 9px; background: rgba(255, 255, 255, 0.05); font: 500 12.5px/1.45 Inter, sans-serif; color: var(--ws-dim); }
+.ws-sp-zone .ws-card-kicker { margin: 0; }
+.ws-sp-zone b { color: #fff; font-weight: 600; }
+.ws-sp-zone b.got { color: var(--ws-aqua); text-decoration: line-through; }
+@media (max-width: 900px) {
+	.ws-side { top: auto; bottom: 300px; width: 240px; }
+	.ws-jobs-body { flex-direction: column; }
+	.ws-jobs-body .ws-strip.col { width: auto; flex-direction: row; flex-wrap: wrap; }
+}

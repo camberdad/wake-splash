@@ -4,6 +4,7 @@ import { superLoft, tube, gridSurface, mirrorX, healCentreline, catmull, capPoly
 import { hullRows, stripGeometry, transomCap, stations } from './HullMesh.js';
 import { CraftLines } from './CraftLines.js';
 import { PAT, TINT } from './CraftMaterial.js';
+import { navLights } from './Fittings.js';
 
 // Race boats, built procedurally on CraftLines (see PWC.js for the skis):
 //   bass      a metal-flake bass boat: pad V hull, carpeted casting decks, twin consoles with wrap-around
@@ -261,14 +262,14 @@ function mergeParts( geos, opts ) {
 }
 
 // the hull strips of a lines object, painted the usual way
-function addHull( add, lines, { n = 80, rail = { out: 0.03, up: 0.04 }, railMat = { color: 0xc0c4c8, rough: 0.15, metal: 1, pattern: PAT.chrome }, xOff = 0 } = {} ) {
+function addHull( add, lines, { n = 80, rail = { out: 0.03, up: 0.04 }, railMat = { color: 0xc0c4c8, rough: 0.15, metal: 1, pattern: PAT.chrome }, xOff = 0, topMat = { color: WHITE, rough: 0.25, pattern: PAT.hull } } = {} ) {
 
 	// (the same density as the skis: ~1.5x the stations asked for, 16 points across the bottom, 12 up the sides)
 	const { strips, T } = hullRows( lines, { n: Math.round( n * 1.5 ), nBottom: 16, nTop: 12, rail } );
 	const shift = ( geos ) => xOff ? geos.map( ( g ) => g.translate( xOff, 0, 0 ) ) : geos;
 	add( 'body', shift( stripGeometry( strips.bottom ) ), { color: WHITE, rough: 0.3, pattern: PAT.bottom } );
 	add( 'body', shift( stripGeometry( strips.lip ) ), { color: WHITE, rough: 0.3, pattern: PAT.bottom } );
-	add( 'body', shift( stripGeometry( strips.topsides ) ), { color: WHITE, rough: 0.25, pattern: PAT.hull } );
+	add( 'body', shift( stripGeometry( strips.topsides ) ), topMat );
 	if ( rail ) add( 'body', shift( stripGeometry( strips.rail ) ), railMat );
 	return { strips, T };
 
@@ -382,6 +383,7 @@ function buildBass( def, lines ) {
 	// nav light posts, cleats
 	for ( const s of [ 1, - 1 ] ) for ( const t of [ 0.08, 0.92 ] ) add( 'body', box( 0.12, 0.025, 0.04 ).applyMatrix4( mat4( s * ( lines.sheerX( t ) - 0.08 ), lines.sheerY( t ) + 0.05, lines.zAt( t ) ) ), { color: 0xc0c4c8, rough: 0.15, metal: 1, pattern: PAT.chrome } );
 
+	navLights( add, lines, { t: 0.92, inset: 0.1, lift: 0.04, sternT: 0.06 } );
 	// jack plate + outboard
 	const ty = lines.sheerY( 0 ), kz = lines.zAft;
 	add( 'body', roundedBox( 0.3, 0.32, 0.2, 0.03, 2 ).applyMatrix4( mat4( 0, ty - 0.18, kz - 0.1 ) ), { color: 0x2a2c2e, rough: 0.3, metal: 1, pattern: PAT.alu } );
@@ -472,6 +474,7 @@ function buildOffshore( def, lines ) {
 
 	exhausts( add, lines, [ 0.55, 0.85, - 0.55, - 0.85 ], lines.sheerY( 0 ) - 0.32 );
 	sideVents( add, lines, 0.1, 5 );
+	navLights( add, lines, { t: 0.82, inset: 0.12, lift: 0.04, sternT: 0.04 } );
 
 	// twin sterndrives
 	const ty = lines.sheerY( 0 ) - 0.45, kz = lines.zAft;
@@ -628,6 +631,7 @@ function buildCat( def, lines ) {
 	}
 
 	exhausts( add, sp, [ 0.35, 0.75, - 0.35, - 0.75 ], sp.sheerY( 0 ) - 0.25 );
+	navLights( add, sp, { t: 0.8, inset: 0, lift: 0.02, stern: false, xFn: ( t ) => xc + sp.sheerX( t ) - 0.06 } );
 
 	// twin surface drives: a shaft strut out of the transom, the cleaver prop half out of the water, a rudder
 	parts.drives = [];
@@ -866,3 +870,6 @@ export function buildBoat( def, lines ) {
 }
 
 void capPolygon; void catmull; void CHARCOAL;
+
+// the builders' kit, shared with MoreBoats.js
+export { newKit, deckRows, deckProfile, steeringWheel, windscreen, bucketSeat, bolster, propeller, outboard, sterndrive, foil, mergeParts, addHull, hullOnlyGeo, cleat, exhausts, sideVents, grabRail, wing, sponsonSpray, finish, smooth, mix, BLACK, WHITE, CARPET };

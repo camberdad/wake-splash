@@ -1,7 +1,9 @@
 import { VEHICLES } from './Vehicles.js';
 import { UPGRADES, defaultUpgrades, upgradeCost, upgradeAllowed } from './Upgrades.js';
 import { rankFor, CLASS_REP } from './Events.js';
-import { SERIES_BY_ID, SERIES_POINTS, seriesStandings, SPONSOR_BY_ID, sponsorCovers } from './Career.js';
+import { SERIES_BY_ID, SERIES_POINTS, seriesStandings, SPONSOR_BY_ID, sponsorCovers, RIDE_EVERY_KM, RIDE_MIN_MPH } from './Career.js';
+
+const newRide = () => ( { m: 0, paid: 0, every: 0, speeds: [], earned: 0 } );
 
 // The career save: money, the garage (each craft's own upgrades and paint), the craft in use, event
 // results, lap records, your rank (reputation), your racing rating, stats by class and your recent races.
@@ -84,6 +86,7 @@ export class RaceState {
 		this.sponsor = null;
 		this.sponsorsDone = {};
 		this.trophies = {};
+		this.deliveries = { done: 0, failed: 0, earned: 0, best: 0, km: 0 };
 
 	}
 
@@ -168,6 +171,7 @@ export class RaceState {
 		this.sponsor = d.sponsor && SPONSOR_BY_ID[ d.sponsor.id ] ? d.sponsor : null;
 		this.sponsorsDone = d.sponsorsDone || {};
 		this.trophies = d.trophies || {};
+		this.deliveries = { ...this.deliveries, ...( d.deliveries || {} ) };
 		return this;
 
 	}
@@ -180,6 +184,7 @@ export class RaceState {
 			history: this.history, rating: this.rating, peakRating: this.peakRating, settings: this.settings,
 			created: this.created, lastSaved: this.lastSaved, online: this.online,
 			series: this.series, sponsor: this.sponsor, sponsorsDone: this.sponsorsDone, trophies: this.trophies,
+			deliveries: this.deliveries,
 		};
 
 	}
@@ -197,6 +202,7 @@ export class RaceState {
 
 		} catch ( e ) { /* full or blocked: play on */ }
 
+		this._dirty = false;
 		for ( const f of this._listeners ) f( this );
 
 	}
@@ -450,9 +456,112 @@ export class RaceState {
 		if ( ! sp || this.sponsor || this.rep < sp.rep ) return false;
 		this.money += sp.sign;
 		this.stats.earned += sp.sign;
-		this.sponsor = { id, left: sp.races, tally: { wins: 0, podiums: 0, clean: 0, endurance: 0 }, earned: sp.sign, hit: false };
+		this.sponsor = { id, left: sp.races, tally: { wins: 0, podiums: 0, clean: 0, endurance: 0 }, earned: sp.sign, hit: false, ride: newRide() };
 		this.save();
 		return true;
+
+	}
+
+	// tear up the contract you have (nothing more from it) and sign another
+	switchSponsor( id ) {
+
+		const sp = SPONSOR_BY_ID[ id ];
+		if ( ! sp || this.rep < sp.rep || ( this.sponsor && this.sponsor.id === id ) ) return false;
+		const old = this.sponsor;
+		this.sponsor = null;
+		if ( this.signSponsor( id ) ) return true;
+		this.sponsor = old;
+		return false;
+
+	}
+
+	// riding in the sponsor's zone (Career.js sponsorZone): dm metres at mph in a craft of class cls. Pays
+	// per 100 m (above RIDE_MIN_MPH), a bonus every RIDE_EVERY_KM km and each speed bonus once per
+	// contract. Returns { pay, events: [ { kind: 'every' | 'speed', km | mph, pay } ] } or null (no
+	// sponsor, or they don't back this class). Saves when a bonus lands; the per-km pay marks the save
+	// dirty (the game writes it now and then: saveQuiet)
+	sponsorRide( dm, mph, cls ) {
+
+		const c = this.sponsor;
+		const sp = c && SPONSOR_BY_ID[ c.id ];
+		if ( ! sp || ! sp.ride || ! sponsorCovers( sp, cls ) ) return null;
+		const r = c.ride || ( c.ride = newRide() );
+		const events = [];
+		let pay = 0;
+		if ( mph >= RIDE_MIN_MPH && dm > 0 && dm < 200 ) r.m += dm;
+		const steps = Math.floor( r.m / 100 ) - r.paid;
+		if ( steps > 0 ) {
+
+			r.paid += steps;
+			pay += Math.round( steps * sp.ride.km / 10 );
+
+		}
+
+		const every = Math.floor( r.m / 1000 / RIDE_EVERY_KM );
+		if ( every > r.every ) {
+
+			const v = ( every - r.every ) * sp.ride.every;
+			r.every = every;
+			pay += v;
+			events.push( { kind: 'every', km: every * RIDE_EVERY_KM, pay: v } );
+
+		}
+
+		for ( const [ s, v ] of sp.ride.speeds ) if ( mph >= s && ! r.speeds.includes( s ) ) {
+
+			r.speeds.push( s );
+			pay += v;
+			events.push( { kind: 'speed', mph: s, pay: v } );
+
+		}
+
+		if ( pay ) {
+
+			this.money += pay;
+			this.stats.earned += pay;
+			c.earned += pay;
+			r.earned += pay;
+			this._dirty = true;
+
+		}
+
+		if ( events.length ) this.save();
+		return { pay, events };
+
+	}
+
+	// a delivery side job done (ok) or lost: pay, the km run
+	recordDelivery( { ok, pay = 0, km = 0 } ) {
+
+		const d = this.deliveries;
+		if ( ok ) {
+
+			d.done ++;
+			d.earned += pay;
+			d.best = Math.max( d.best, pay );
+			this.money += pay;
+			this.stats.earned += pay;
+
+		} else d.failed ++;
+
+		d.km += km;
+		this.save();
+
+	}
+
+	// write the save without telling the listeners (the in-game trickle of pay: no reload of the craft)
+	saveQuiet() {
+
+		const s = storage();
+		this.lastSaved = Date.now();
+		this._dirty = false;
+		if ( s ) try {
+
+			const json = JSON.stringify( this.toJSON() );
+			s.setItem( KEY, json );
+			s.setItem( BACKUP, json );
+
+		} catch ( e ) { /* full or blocked: play on */ }
 
 	}
 

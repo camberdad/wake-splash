@@ -3,6 +3,7 @@ import { VEHICLES } from '../Vehicles.js';
 import { CraftLines } from './CraftLines.js';
 import { buildPWC } from './PWC.js';
 import { buildBoat } from './RaceBoats.js';
+import { buildMoreBoat, MORE_BUILDS } from './MoreBoats.js';
 import { buildRider } from './Rider.js';
 import { loadBoatGeometry, hullVolumeFor } from '../../game/Boats.js';
 import { BoatModel } from '../../world/BoatModel.js';
@@ -33,6 +34,7 @@ export async function buildCraftAsset( id ) {
 		const lines = craftLines( id );
 		let asset;
 		if ( def.build === 'pwc' || def.build === 'standup' ) asset = buildPWC( def, lines );
+		else if ( MORE_BUILDS[ def.build ] ) asset = buildMoreBoat( def, lines );
 		else if ( def.build ) asset = buildBoat( def, lines );
 		else asset = await modelAsset( id, def, lines );
 		asset.id = id;

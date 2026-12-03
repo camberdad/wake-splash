@@ -33,7 +33,7 @@ function buoyGeometry( color ) {
 // a glowing, unlit, see-through material for the guides (alpha-blended, not additive: added light
 // vanishes against a bright sky or sunlit water) (beams fade up their height and at their edges;
 // chevrons flash in turn, front to back, so they run the way to go)
-function glowMaterial( kind, color ) {
+export function glowMaterial( kind, color ) {
 
 	const c = new Color( color );
 	return new Material( {

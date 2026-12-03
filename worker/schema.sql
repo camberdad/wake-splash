@@ -17,10 +17,15 @@ CREATE TABLE IF NOT EXISTS players (
 	podiums INTEGER NOT NULL DEFAULT 0,
 	medals INTEGER NOT NULL DEFAULT 0,
 	created INTEGER NOT NULL,
-	updated INTEGER NOT NULL
+	updated INTEGER NOT NULL,
+	earned INTEGER NOT NULL DEFAULT 0, -- career earnings ($)
+	dist INTEGER NOT NULL DEFAULT 0, -- distance on the water (m)
+	deliveries INTEGER NOT NULL DEFAULT 0 -- delivery side jobs done
 );
 CREATE INDEX IF NOT EXISTS players_rating ON players ( rating DESC, rep DESC );
 CREATE INDEX IF NOT EXISTS players_rep ON players ( rep DESC, rating DESC );
+CREATE INDEX IF NOT EXISTS players_earned ON players ( earned DESC, rep DESC );
+CREATE INDEX IF NOT EXISTS players_dist ON players ( dist DESC, earned DESC );
 
 -- each career's best lap per course layout and class ("bay:pwc-rec", "bay@r:pwc-rec" reversed)
 CREATE TABLE IF NOT EXISTS laps (

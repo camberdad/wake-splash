@@ -18,6 +18,12 @@ import { commonModule } from '../../engine/render/wgsl/common.js';
 //   27 brushed aluminium           28 rubber / neoprene
 //   29 LCD display (emissive)      30 helmet visor (dark mirror)
 //   31 rider fabric (life vest)    32 engine cowling (livery colour, gloss)
+//   33 chequered banner            34 inflatable PVC (marks, RIB tubes)
+//   35 lamp (emissive: nav lights) 36 varnished planked deck (mahogany, caulked seams)
+//   37 varnished burl / figured mahogany topsides
+//
+// Every hull: wet near the waterline (darker, glossier), and when you have a sponsor their decal on the
+// topsides aft (the spon uniform: rgb + on).
 //
 // Livery (per material: one per racer slot, created up front so their pipelines compile while
 // loading): colours A primary, B secondary, C accent, D trim; style:
@@ -26,6 +32,7 @@ import { commonModule } from '../../engine/render/wgsl/common.js';
 export const PAT = {
 	plain: 0, hull: 20, deck: 21, bottom: 22, nonskid: 23, vinyl: 24, carbon: 25, chrome: 26,
 	alu: 27, rubber: 28, lcd: 29, visor: 30, fabric: 31, cowl: 32, checker: 33, inflatable: 34,
+	lamp: 35, wood: 36, burl: 37,
 };
 export const TINT = { none: 0, primary: 1, secondary: 2, accent: 3, trim: 4 };
 
@@ -164,6 +171,8 @@ export function createCraftMaterial( name = 'craft' ) {
 			dims: [ 'vec3f', new Vector3( 3.3, 0, 0.4 ) ],
 			// race number plate: x plate height (m), y centre z, z centre y
 			num: [ 'vec3f', new Vector3( 0.18, 0.9, 0.2 ) ],
+			// the sponsor's decal: rgb, w on (0 / 1)
+			spon: [ 'vec4f', new Vector4( 0, 0, 0, 0 ) ],
 		},
 		vertex: /* wgsl */`
 	o.vAux = v.aux;
@@ -272,11 +281,34 @@ export function createCraftMaterial( name = 'craft' ) {
 		let ch = f32( ( i32( q.x ) + i32( q.y ) ) & 1 );
 		col = mix( vec3f( 0.92 ), vec3f( 0.015 ), ch );
 		rough = 0.7;
-	} else if ( pat > 33.5 ) {
+	} else if ( pat > 33.5 && pat < 34.5 ) {
 		// inflatable PVC: a soft sheen, seams every 0.5 m round
 		let seam = 1.0 - smoothstep( 0.0, 0.02, abs( fract( in.uv.x * 2.0 ) - 0.5 ) - 0.47 );
 		col = col * ( 1.0 - seam * 0.25 );
 		rough = 0.35; cc = 0.6; ccR = 0.2;
+	} else if ( pat > 34.5 && pat < 35.5 ) {
+		// a lamp lens: lit in its own colour
+		emis = col * 6.0;
+		col = col * 0.4; rough = 0.08; cc = 1.0; ccR = 0.02;
+	} else if ( pat > 35.5 && pat < 36.5 ) {
+		// varnished planked deck: planks along the boat, pale caulked seams, grain and plank-to-plank tone
+		let pw = 0.105;
+		let id = floor( lp.x / pw + 0.5 );
+		let f = abs( fract( lp.x / pw + 0.5 ) - 0.5 ) * pw;
+		let aw = fwidth( lp.x ) + 1e-5;
+		let seam = 1.0 - smoothstep( 0.004 - aw, 0.004 + aw, f );
+		let tone = 0.82 + 0.32 * crHash( vec3f( id, 3.1, 7.7 ) );
+		let g = crFbm( vec3f( lp.x * 70.0 + id * 5.3, lp.y * 70.0, lp.z * 3.5 ) );
+		let streak = 0.5 + 0.5 * sin( ( lp.x * 220.0 + g * 9.0 ) );
+		col = base * tone * ( 0.72 + 0.28 * g + 0.12 * streak );
+		col = mix( col, vec3f( 0.78, 0.74, 0.66 ), seam );
+		rough = 0.32; cc = 1.0; ccR = 0.025;
+	} else if ( pat > 36.5 && pat < 37.5 ) {
+		// figured (burl) mahogany under deep varnish: swirling figure, dark
+		let g = crFbm( lp * vec3f( 7.0, 9.0, 2.2 ) );
+		let fig = 0.5 + 0.5 * sin( g * 34.0 + crNoise( lp * 21.0 ) * 3.0 );
+		col = base * ( 0.62 + 0.55 * fig * fig );
+		rough = 0.25; cc = 1.0; ccR = 0.015;
 	}
 	// metal flake on the painted parts
 	if ( mat.style.y > 0.01 && ( ( pat > 19.5 && pat < 22.5 ) || pat > 31.5 ) ) {
@@ -285,6 +317,28 @@ export function createCraftMaterial( name = 'craft' ) {
 		metal = mix( metal, 0.9, mat.style.y * 0.6 );
 		rough = mix( rough, 0.25, mat.style.y * 0.5 );
 		col = col * ( 0.85 + spark * 2.5 );
+	}
+	// the sponsor's decal on the topsides, aft: their colour in a rounded panel with a white chevron
+	if ( mat.spon.w > 0.5 && ( ( pat > 19.5 && pat < 20.5 ) || ( pat > 36.5 && pat < 37.5 ) ) ) {
+		let L2 = mat.dims.x;
+		let hd = ( lp.y - mat.dims.y ) / max( mat.dims.z - mat.dims.y, 0.01 );
+		let q = vec2f( ( lp.z + L2 * 0.27 ) / ( L2 * 0.085 ), ( hd - 0.46 ) / 0.24 );
+		let bx = length( max( abs( q ) - vec2f( 0.75, 0.55 ), vec2f( 0.0 ) ) ) - 0.25;
+		let inside = crFill( bx );
+		let edge = crFill( abs( bx + 0.06 ) - 0.04 );
+		let chev = crFill( abs( abs( q.y ) * 0.9 + q.x * sign( lp.x + 1e-4 ) - 0.15 ) - 0.16 ) * crFill( abs( q.y ) - 0.5 );
+		col = mix( col, mat.spon.rgb, inside );
+		col = mix( col, vec3f( 0.95 ), max( edge, chev ) * inside );
+		rough = mix( rough, 0.2, inside );
+		cc = max( cc, inside );
+	}
+	// wet near the waterline (the hull's outside): darker and glossier, ragged where the spray dries
+	if ( ( pat > 19.5 && pat < 22.5 ) || ( pat > 36.5 && pat < 37.5 ) ) {
+		let wl = 0.18 + 0.14 * crNoise( vec3f( lp.z * 3.0, 0.0, lp.x * 3.0 ) );
+		let wet = 1.0 - smoothstep( wl * 0.4, wl, lp.y );
+		col = col * mix( 1.0, 0.78, wet );
+		rough = mix( rough, 0.06, wet );
+		cc = max( cc, wet * 0.8 );
 	}
 	s.albedo = col;
 	s.roughness = rough;
@@ -340,5 +394,22 @@ export function applyLivery( material, lv, dims ) {
 		material.uniforms.num.value.set( dims.numH, dims.numZ, dims.numY );
 
 	}
+
+}
+
+// the sponsor's decal (hex colour, or null for none)
+export function applySponsorDecal( material, color ) {
+
+	const u = material.uniforms.spon.value;
+	if ( color == null ) {
+
+		u.w = 0;
+		return;
+
+	}
+
+	const c = new Color();
+	c.set( color );
+	u.set( c.r, c.g, c.b, 1 );
 
 }

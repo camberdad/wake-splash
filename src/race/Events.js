@@ -54,7 +54,17 @@ export const TRACK_REGION = {
 	northloop: 'northshore', oval: 'bluewater', kite: 'bluewater', gp: 'island',
 };
 
-export const E = ( o ) => ( { format: 'circuit', field: 6, ai: 1, skill: 0.5, rep: 0, region: TRACK_REGION[ o.track ], ...o } );
+// v1.6 economy: every race pays this much more than the prize tables below say (rounded to $50)
+export const PAYOUT = 1.75;
+export const pay = ( v ) => Math.round( v * PAYOUT / 50 ) * 50;
+
+export const E = ( o ) => {
+
+	const e = { format: 'circuit', field: 6, ai: 1, skill: 0.5, rep: 0, region: TRACK_REGION[ o.track ], ...o };
+	if ( e.prizes ) e.prizes = e.prizes.map( pay );
+	return e;
+
+};
 
 // prizes down the field from the winner's (rounded to $50)
 export const ladder = ( first, n ) => [ 1, 0.62, 0.39, 0.24, 0.145, 0.085, 0.05, 0.03 ].slice( 0, n ).map( ( f ) => Math.round( first * f / 50 ) * 50 );
@@ -179,10 +189,10 @@ export const EVENTS = [
 export const CLASS_FIELD = {
 	'pwc-rec': [ 'sprite' ],
 	'pwc-pro': [ 'riptide', 'hydra', 'fury', 'riptide', 'hydra' ],
-	sport: [ 'bass', 'bass', 'wavecutter' ],
-	offshore: [ 'apex', 'fang', 'apex' ],
+	sport: [ 'bass', 'interceptor', 'wavecutter', 'bluefin', 'bass' ],
+	offshore: [ 'apex', 'fang', 'blade', 'apex' ],
 	unlimited: [ 'thunder' ],
-	classic: [ 'lobster', 'sportfisher', 'lobster' ],
+	classic: [ 'lobster', 'sportfisher', 'aurelia', 'lobster' ],
 };
 
 export const AI_NAMES = [

@@ -3,11 +3,13 @@ import { VEHICLES, MPH } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY, RIVAL_LIVERY, FORMATS, trialTargets } from './Events.js';
 import { RaceState } from './RaceState.js';
-import { SERIES_BY_ID } from './Career.js';
+import { SERIES_BY_ID, SPONSOR_BY_ID } from './Career.js';
 import { Leaderboard } from './Leaderboard.js';
 import { craftStats, defaultUpgrades, UPGRADE_ORDER, UPGRADES } from './Upgrades.js';
 import { buildCraftAsset } from './craft/CraftFactory.js';
-import { applyLivery } from './craft/CraftMaterial.js';
+import { applyLivery, applySponsorDecal } from './craft/CraftMaterial.js';
+import { Deliveries, DOCK_BY_ID } from './Deliveries.js';
+import { SponsorRide } from './SponsorRide.js';
 import { turnModel } from './Turning.js';
 import { CoursePath } from './Course.js';
 import { CourseView } from './CourseView.js';
@@ -66,6 +68,8 @@ export class RaceGame {
 		this.mats = app.craftMats;
 		this.glass = app.craftGlass;
 		this.course = new CourseView( { scene: app.scene, query: app.query } );
+		this.deliveries = new Deliveries( this ); // the optional delivery side jobs (free ride)
+		this.sponsorRide = new SponsorRide( this ); // your sponsor's zone pay
 		this.ai = [];
 		for ( let i = 1; i < this.mats.length; i ++ ) this.ai.push( new AIRacer( { scene: app.scene, query: app.query, material: this.mats[ i ], glass: this.glass, index: i } ) );
 		// every racer gets a water mask: no sea drawn inside its hull (footwells, cockpits) whatever the waves do
@@ -132,6 +136,7 @@ export class RaceGame {
 		const b = app.boatCtl;
 		b.setCraft( def, asset.lines, craftStats( id, ups ) );
 		applyLivery( this.mats[ 0 ], { ...livery, number: this.state.number }, asset.livery );
+		this.applySponsorDecal();
 		// the hull's spray contacts, its wake footprint and the water mask follow the hull
 		app.boatSpray = new BoatSpray( { boat: b, spray: app.spray } );
 		app.boatSpray.scale = 0.35;
@@ -175,8 +180,17 @@ export class RaceGame {
 
 	}
 
+	// your sponsor's decal on your craft (none without a contract)
+	applySponsorDecal() {
+
+		const c = this.state.sponsor, sp = c && SPONSOR_BY_ID[ c.id ];
+		applySponsorDecal( this.mats[ 0 ], sp ? sp.color : null );
+
+	}
+
 	onSaveChange() {
 
+		this.applySponsorDecal();
 		// paint or upgrades changed on the craft in use: show them
 		const id = this._craftId;
 		if ( ! id || this._preview || this.mode === 'race' ) return;
@@ -194,6 +208,7 @@ export class RaceGame {
 
 	toMenu() {
 
+		if ( this.state._dirty ) this.state.saveQuiet();
 		this.endRace();
 		this.mode = 'menu';
 		this.paused = false;
@@ -208,7 +223,8 @@ export class RaceGame {
 
 	}
 
-	async freeRide( id = null ) {
+	// free ride: dock = a delivery dock's id to start beside it (the side jobs menu)
+	async freeRide( id = null, { dock = null } = {} ) {
 
 		this.endRace();
 		if ( id && id !== this._craftId ) await this.setPlayerCraft( id, { preview: ! this.state.owns( id ) } );
@@ -216,8 +232,14 @@ export class RaceGame {
 		b.moored = false;
 		b.hold = false;
 		b.driven = true;
-		// out of the bay, pointing out to sea (the showroom heading faces the beach, for the menu's view)
-		b.place( SHOWROOM.x, SHOWROOM.z + 20, 0.12 );
+		const d = dock && DOCK_BY_ID[ dock ];
+		if ( d ) {
+
+			// off the dock on its seaward side, pointing along it
+			const a = Math.atan2( d.x, d.z + 200 );
+			b.place( d.x + Math.sin( a ) * 14, d.z + Math.cos( a ) * 14, a + Math.PI / 2 );
+
+		} else b.place( SHOWROOM.x, SHOWROOM.z + 20, 0.12 ); // out of the bay, pointing out to sea (the showroom heading faces the beach, for the menu's view)
 		this.mode = 'free';
 		this.paused = false;
 		this.cam.init = false;
@@ -568,6 +590,7 @@ export class RaceGame {
 			lines: b.lines, landing: this._landing || 0, impact,
 		} );
 		if ( this._landing > 0.3 ) this.cam.kick( this._landing * 0.6 );
+		if ( this.mode === 'free' ) this.deliveries.knock( Math.max( this._landing || 0, impact ) );
 		this._landing = 0;
 		// rider lean / tuck on the player's craft
 		const rig = app.boat;
@@ -587,6 +610,8 @@ export class RaceGame {
 		}
 
 		this.course.update( dt, app.camera );
+		this.deliveries.update( dt );
+		this.sponsorRide.update( dt );
 		this.audio.update( dt, { player: b, racers: race ? race.racers : null, camera: app.camera, active: this.mode !== 'menu' && ! this.paused } );
 		if ( this.hud ) this.hud.update( dt );
 		if ( this.menu ) this.menu.update( dt );

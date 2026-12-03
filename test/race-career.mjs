@@ -9,6 +9,9 @@ import { CLASSES } from '../src/race/Vehicles.js';
 import { EVENTS, FORMATS, CLASS_FIELD } from '../src/race/Events.js';
 import { REGIONS, REGION, SERIES, SERIES_EVENTS, ALL_EVENTS, SPONSORS, regionOpen, seriesRoster } from '../src/race/Career.js';
 import { AIRacer } from '../src/race/AIRacer.js';
+import { DOCKS, CARGO, makeOffers, jobPay, DOCK_R } from '../src/race/Deliveries.js';
+import { VEHICLES, VEHICLE_ORDER } from '../src/race/Vehicles.js';
+import { sponsorZone } from '../src/race/Career.js';
 import { craftLines } from '../src/race/craft/CraftFactory.js';
 import { defaultUpgrades } from '../src/race/Upgrades.js';
 
@@ -85,6 +88,52 @@ for ( const [ eid, vid ] of [ [ 'rec-end', 'sprite' ], [ 'unl-oval-end', 'thunde
 	}
 
 	ok( a.progress >= ev.laps * path.length && a.pits === ev.stops && dry === 0, `AI in ${ ev.name }: ${ ( t / 60 ).toFixed( 1 ) } min, ${ a.pits } stop(s) (planned ${ ev.stops }), never dry` );
+
+}
+
+// v1.6: the delivery docks sit in open water with room to pull up; the jobs pay sensibly
+for ( const d of DOCKS ) {
+
+	let mn = Infinity;
+	for ( let a = 0; a < 24; a ++ ) mn = Math.min( mn, - td.heightAt( d.x + Math.sin( a / 24 * 6.283 ) * DOCK_R * 0.6, d.z + Math.cos( a / 24 * 6.283 ) * DOCK_R * 0.6 ) );
+	ok( - td.heightAt( d.x, d.z ) >= 2.5 && mn >= 1, `dock ${ d.name }: ${ ( - td.heightAt( d.x, d.z ) ).toFixed( 1 ) } m deep, ${ mn.toFixed( 1 ) } m at the zone's edge` );
+
+}
+
+{
+
+	let bad = 0, n = 0;
+	for ( const d of DOCKS ) for ( let k = 0; k < 20; k ++ ) for ( const [ i, o ] of makeOffers( d.id ).entries() ) {
+
+		n ++;
+		if ( o.to === d.id || ! ( o.base > 0 ) || ! ( o.limit > 30 ) || ( i === 0 && o.size !== 1 ) || ! CARGO.find( ( c ) => c.id === o.cargo ) ) bad ++;
+
+	}
+
+	ok( bad === 0, `${ n } job offers: elsewhere, paid, timed, the first fits any craft` );
+	const j = { ...makeOffers( 'harbour' )[ 0 ], fragile: true };
+	const fast = jobPay( j, j.limit * 0.5 ).pay, onTime = jobPay( j, j.limit ).pay, late = jobPay( j, j.limit * 1.5 ).pay, broken = jobPay( j, j.limit * 0.5, 0.5 ).pay;
+	ok( fast > onTime && onTime > late && late > 0 && Math.abs( broken - fast / 2 ) <= 10, `job pay: fast $${ fast } > on time $${ onTime } > late $${ late }; half-smashed cargo $${ broken }` );
+
+}
+
+ok( VEHICLE_ORDER.every( ( id ) => VEHICLES[ id ].cargo >= 1 && VEHICLES[ id ].tough > 0 ), 'every craft has cargo slots and a toughness' );
+ok( VEHICLE_ORDER.length === 15 && Object.values( CLASS_FIELD ).flat().every( ( v ) => VEHICLES[ v ] ), '15 craft; every AI field craft exists' );
+
+// sponsor zones: mostly water, round their region
+for ( const sp of SPONSORS ) {
+
+	const z = sponsorZone( sp );
+	let wet = 0, n = 0;
+	for ( let i = 0; i < 400; i ++ ) {
+
+		const r = z.r * Math.sqrt( ( i + 0.5 ) / 400 ), a = i * 2.39996;
+		n ++;
+		if ( td.heightAt( z.x + Math.sin( a ) * r, z.z + Math.cos( a ) * r ) < - 1 ) wet ++;
+
+	}
+
+	ok( z && z.r > 0 && wet / n > 0.4, `${ sp.name }: zone ${ z.name } (${ z.r } m), ${ Math.round( wet / n * 100 ) }% water` );
 
 }
 

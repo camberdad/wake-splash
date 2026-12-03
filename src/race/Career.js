@@ -7,29 +7,32 @@
 //              (25-18-15-12-10-8-6-4), a purse and a trophy for the top three at the end. The rounds
 //              are events (SERIES_EVENTS) raced in order; the last is often an endurance race.
 //   SPONSORS   a contract for so many races: a signing fee, a bonus per race for their goals (a share
-//              of the event's winning prize), and a bonus for hitting the contract's target
+//              of the event's winning prize), and a bonus for hitting the contract's target. Each also
+//              has a home zone on the map (a region's water, r metres round its marker): riding there
+//              in a craft they back pays by the kilometre, with bonuses for every 5 km and for top speeds
+//              hit there (once each per contract), in free ride or in a race (SponsorRide.js)
 //
 // RaceState keeps the progress (series standings, the sponsor, trophies); RaceMenu draws the map.
 
-import { E, EVENTS, ladder, CLASS_FIELD, AI_NAMES } from './Events.js';
+import { E, EVENTS, ladder, CLASS_FIELD, AI_NAMES, pay } from './Events.js';
 import { CLASSES } from './Vehicles.js';
 
 export const REGIONS = [
-	{ id: 'harbour', name: 'Harbour Bay', rep: 0, at: [ 0, 200 ], color: '#3de0ff',
+	{ id: 'harbour', name: 'Harbour Bay', rep: 0, at: [ 0, 200 ], r: 260, color: '#3de0ff',
 		blurb: 'Home water: the bay under the village, the pier head and the drag strip. Every career starts here.' },
-	{ id: 'eastpoint', name: 'East Point', rep: 60, at: [ 330, 400 ], color: '#7affc9',
+	{ id: 'eastpoint', name: 'East Point', rep: 60, at: [ 330, 400 ], r: 300, color: '#7affc9',
 		blurb: 'Out past the sea stacks off the east headland, where the bay meets the swell.' },
-	{ id: 'southcoast', name: 'South Coast', rep: 120, at: [ - 330, 470 ], color: '#ffd23f',
+	{ id: 'southcoast', name: 'South Coast', rep: 120, at: [ - 330, 470 ], r: 330, color: '#ffd23f',
 		blurb: 'Twin Points’ long sweepers and the shallow, twisting reefs off the south-west point.' },
-	{ id: 'westcliffs', name: 'West Cliffs', rep: 200, at: [ - 700, - 150 ], color: '#c23dff',
+	{ id: 'westcliffs', name: 'West Cliffs', rep: 200, at: [ - 700, - 150 ], r: 420, color: '#c23dff',
 		blurb: 'Slaloms under the west cliffs and the long passage round the north-west corner.' },
-	{ id: 'eastcoast', name: 'East Coast', rep: 300, at: [ 760, - 300 ], color: '#ff8a00',
+	{ id: 'eastcoast', name: 'East Coast', rep: 300, at: [ 760, - 300 ], r: 420, color: '#ff8a00',
 		blurb: 'Open water up the east cliffs to the cape, where the ocean swell breaks.' },
-	{ id: 'bluewater', name: 'Blue Water', rep: 300, at: [ 0, 800 ], color: '#6a8bff',
+	{ id: 'bluewater', name: 'Blue Water', rep: 300, at: [ 0, 800 ], r: 520, color: '#6a8bff',
 		blurb: 'Deep water far offshore: the oval and the kite, built for 100 mph and more.' },
-	{ id: 'northshore', name: 'North Shore', rep: 420, at: [ 0, - 1000 ], color: '#ff3db4',
+	{ id: 'northshore', name: 'North Shore', rep: 420, at: [ 0, - 1000 ], r: 650, color: '#ff3db4',
 		blurb: 'The island’s wild side: the highest cliffs, the longest swell, the furthest from help.' },
-	{ id: 'island', name: 'Round the Island', rep: 500, at: [ 0, - 380 ], color: '#ffffff',
+	{ id: 'island', name: 'Round the Island', rep: 500, at: [ 0, - 380 ], r: 0, color: '#ffffff',
 		blurb: 'The whole island in one lap: the Grand Prix, the marathons and the Island Masters.' },
 ];
 
@@ -38,7 +41,7 @@ export const REGION = Object.fromEntries( REGIONS.map( ( r ) => [ r.id, r ] ) );
 export const SERIES_POINTS = [ 25, 18, 15, 12, 10, 8, 6, 4, 2, 1 ];
 
 // rounds: [ track, laps, extra ] (extra: reverse, format, stops, sea, time)
-const S = ( o ) => ( { field: 6, ai: 1, skill: 0.5, rep: 0, ...o } );
+const S = ( o ) => ( { field: 6, ai: 1, skill: 0.5, rep: 0, ...o, purse: o.purse.map( pay ) } );
 export const SERIES = [
 	S( { id: 'harbour-rec', name: 'Harbour Rec Series', region: 'harbour', class: 'pwc-rec', rep: 30, field: 6, ai: 0.9, skill: 0.45, first: 3500, purse: [ 12000, 7000, 4000 ], repBonus: [ 120, 70, 40 ],
 		blurb: 'Four rounds round the bay against the same five locals. Points every race; the title at the end.',
@@ -165,26 +168,33 @@ export function seriesStandings( prog ) {
 // gates missed), endurance (the top half of an endurance race), lap (a lap record). target: a tally over
 // the contract (wins, podiums, clean, endurance) and the bonus for reaching it.
 export const SPONSORS = [
-	{ id: 'saltspray', name: 'Salt & Spray Surf Co.', color: '#3de0ff', rep: 0, races: 6, sign: 1000,
-		goals: { podium: 0.25, win: 0.25 }, target: { podiums: 2, bonus: 3000 },
+	{ id: 'saltspray', name: 'Salt & Spray Surf Co.', color: '#3de0ff', rep: 0, races: 6, sign: 1500,
+		goals: { podium: 0.25, win: 0.25 }, target: { podiums: 2, bonus: 4500 },
+		zone: 'harbour', ride: { km: 120, speeds: [ [ 35, 1500 ], [ 50, 3000 ] ], every: 2000 },
 		blurb: 'The surf shop on the harbour front. They like seeing their stickers on the podium.' },
-	{ id: 'harbourfuel', name: 'Harbour Marine Fuel', color: '#ffb020', rep: 100, races: 8, sign: 2500,
-		goals: { finish: 0.06, endurance: 0.4 }, target: { endurance: 2, bonus: 8000 },
+	{ id: 'harbourfuel', name: 'Harbour Marine Fuel', color: '#ffb020', rep: 100, races: 8, sign: 4000,
+		goals: { finish: 0.06, endurance: 0.4 }, target: { endurance: 2, bonus: 12000 },
+		zone: 'eastpoint', ride: { km: 200, speeds: [ [ 45, 3000 ], [ 60, 6000 ] ], every: 4000 },
 		blurb: 'Fuel dock on the pier. Long races sell fuel: they pay big for endurance results.' },
-	{ id: 'kestrel', name: 'Kestrel Watercraft', color: '#7affc9', rep: 250, races: 8, sign: 6000, classes: [ 'pwc-rec', 'pwc-pro' ],
-		goals: { win: 0.45, clean: 0.12 }, target: { wins: 3, bonus: 20000 },
+	{ id: 'kestrel', name: 'Kestrel Watercraft', color: '#7affc9', rep: 250, races: 8, sign: 9000, classes: [ 'pwc-rec', 'pwc-pro' ],
+		goals: { win: 0.45, clean: 0.12 }, target: { wins: 3, bonus: 30000 },
+		zone: 'southcoast', ride: { km: 350, speeds: [ [ 55, 5000 ], [ 65, 10000 ] ], every: 6000 },
 		blurb: 'The ski maker’s factory team money: jet ski races only, and they want wins.' },
-	{ id: 'riptide', name: 'Riptide Energy', color: '#ff3db4', rep: 500, races: 10, sign: 12000,
-		goals: { podium: 0.3, lap: 0.2 }, target: { podiums: 5, bonus: 40000 },
+	{ id: 'riptide', name: 'Riptide Energy', color: '#ff3db4', rep: 500, races: 10, sign: 18000,
+		goals: { podium: 0.3, lap: 0.2 }, target: { podiums: 5, bonus: 60000 },
+		zone: 'westcliffs', ride: { km: 600, speeds: [ [ 60, 8000 ], [ 80, 16000 ] ], every: 8000 },
 		blurb: 'An energy drink with a racing budget: podiums and lap records on camera.' },
-	{ id: 'stratos', name: 'Stratos Performance Boats', color: '#ff8a00', rep: 500, races: 8, sign: 30000, classes: [ 'sport', 'offshore' ],
-		goals: { win: 0.5, clean: 0.1 }, target: { wins: 3, bonus: 120000 },
+	{ id: 'stratos', name: 'Stratos Performance Boats', color: '#ff8a00', rep: 500, races: 8, sign: 45000, classes: [ 'sport', 'offshore' ],
+		goals: { win: 0.5, clean: 0.1 }, target: { wins: 3, bonus: 180000 },
+		zone: 'eastcoast', ride: { km: 1200, speeds: [ [ 70, 15000 ], [ 100, 40000 ] ], every: 15000 },
 		blurb: 'The boat builder’s race programme: sport and offshore boats, wins first.' },
-	{ id: 'bluewaterins', name: 'Blue Water Insurance', color: '#6a8bff', rep: 900, races: 10, sign: 50000,
-		goals: { clean: 0.25, endurance: 0.35 }, target: { clean: 6, bonus: 200000 },
+	{ id: 'bluewaterins', name: 'Blue Water Insurance', color: '#6a8bff', rep: 900, races: 10, sign: 75000,
+		goals: { clean: 0.25, endurance: 0.35 }, target: { clean: 6, bonus: 300000 },
+		zone: 'bluewater', ride: { km: 2000, speeds: [ [ 80, 25000 ], [ 120, 60000 ] ], every: 25000 },
 		blurb: 'They insure the fleet. Clean, careful, long races are what they pay for.' },
-	{ id: 'thunderoil', name: 'Thunder Oil', color: '#ffd23f', rep: 1500, races: 12, sign: 150000,
-		goals: { win: 0.5, podium: 0.2 }, target: { wins: 5, bonus: 600000 },
+	{ id: 'thunderoil', name: 'Thunder Oil', color: '#ffd23f', rep: 1500, races: 12, sign: 225000,
+		goals: { win: 0.5, podium: 0.2 }, target: { wins: 5, bonus: 900000 },
+		zone: 'northshore', ride: { km: 4000, speeds: [ [ 100, 60000 ], [ 150, 150000 ] ], every: 50000 },
 		blurb: 'The biggest money on the island, for the biggest names. Win, and keep winning.' },
 ];
 
@@ -194,6 +204,18 @@ export const GOAL_TEXT = {
 	win: 'a win', podium: 'a podium', finish: 'a top-half finish', clean: 'a clean race (no gates missed)',
 	endurance: 'a top-half endurance finish', lap: 'a lap record',
 };
+// riding in a sponsor's zone: pay for every km (above 8 mph), a bonus every 5 km, and the speed bonuses
+export const RIDE_EVERY_KM = 5;
+export const RIDE_MIN_MPH = 8;
+
+// the zone a sponsor pays in: { id, name, x, z, r, color }
+export function sponsorZone( sp ) {
+
+	const g = sp && REGION[ sp.zone ];
+	return g ? { id: g.id, name: g.name, x: g.at[ 0 ], z: g.at[ 1 ], r: g.r, color: sp.color } : null;
+
+}
+
 export const TARGET_TEXT = { wins: 'wins', podiums: 'podiums', clean: 'clean races', endurance: 'endurance finishes' };
 
 export function sponsorCovers( sp, cls ) {

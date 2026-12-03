@@ -39,7 +39,7 @@ pushing water: stay on the throttle through a turn.
 - **Career** (`src/race/Career.js`, `Events.js`): 125 races in six classes (Rec Ski, Pro Ski, Sport Boat,
   Offshore, Unlimited, Classic), spread over eight regions on a map of the island: Harbour Bay, East Point,
   the South Coast, the West Cliffs, the East Coast, Blue Water, the North Shore and the Island itself. Entry
-  is free: race and take home the prize. Finishing well earns reputation, which opens the far regions and the
+  is free: race and take home the prize (purses were raised by 75% in v1.6). Finishing well earns reputation, which opens the far regions and the
   harder events and moves you up the ranks: Rookie, Amateur, Club Racer, Semi-Pro, Pro, Elite, Champion,
   Legend. Pass between every pair of buoys (red to your left, yellow to your right): a missed gate costs three
   seconds.
@@ -49,16 +49,26 @@ pushing water: stay on the throttle through a turn.
   engine loses power as it wears, and a tank holds just enough to finish with the planned number of stops.
   Stop at the yellow pit pontoon (within 14 m, under 9 mph) to refuel and repair; gates missed lining up for
   the pit lane are not penalised. The AI plan their own stops.
-- **Sponsors:** seven contracts, one at a time: a signing fee, bonuses for their goals every race (wins,
-  podiums, clean races, endurance finishes, lap records) and a bigger bonus for hitting their target before
-  the contract runs out. Some only back jet skis, or only boats.
+- **Sponsors:** seven contracts in tiers (each needs more reputation), one at a time: a signing fee, bonuses
+  for their goals every race (wins, podiums, clean races, endurance finishes, lap records) and a bigger bonus
+  for hitting their target before the contract runs out. Some only back jet skis, or only boats. Each has a
+  **home zone** round one region: riding there (free ride or racing, above 8 mph, in a craft they back) pays
+  by the kilometre, with a bonus every 5 km and a one-off bonus for each of their top speeds hit there. Their
+  colours go on your hull and their badge on the HUD, with the way to their zone. Switch to another sponsor
+  from the Sponsors screen (the old contract ends, the new one pays its signing fee).
+- **Side jobs** (`src/race/Deliveries.js`, optional): nine docks round the island, each with three
+  delivery offers. Pull up slowly at a blue beam in free ride and press 1 / 2 / 3 (or take a job from the
+  Side Jobs screen), then follow the green beam. Faster pays up to +50%, late pays less, urgent cargo has a
+  tight clock, and fragile cargo pays for the shape it arrives in (hard landings and knocks cost it). Big
+  loads need a craft with more cargo slots. Nothing in the career depends on them.
 - **Race formats:** circuit races, point-to-point sprints, drag races, time trials against gold / silver /
   bronze times, elimination (last place out every lap) and one-on-one duels against a named rival. Many
   events run a course in reverse, in a different sea state or at a different time of day.
 - **Courses** (`src/race/Tracks.js`): 17 layouts round the island, from the tight Harbour Hairpins and
   Smugglers' Reef to the Northwest Passage, Cape Breaker, the North Shore Circuit, the 4.8 km Island Grand
   Prix, three open-water sprints and the Harbour Drag Strip.
-- **Dealership:** 11 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane. Preview any craft in the
+- **Dealership:** 15 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane, each with a toughness
+  (how much a knock hurts fragile cargo) and cargo slots. Preview any craft in the
   water and take it for a free test ride before you buy.
 - **Garage:** six upgrade lines per craft (engine, turbo, propulsion, hull & handling, steering, nitrous), and a
   paint shop (four colours, six graphics styles, gloss / metal flake / satin, your race number).
@@ -66,8 +76,11 @@ pushing water: stay on the throttle through a turn.
 - **Career stats:** a skill rating (it rises when you beat strong fields), results by class, lap records and
   recent races. The career saves in the browser after every race, with a backup copy; Settings can copy
   it as a save code to carry it to another browser or device.
-- **Online leaderboard** (opt-in): join with a racer name and your rating, reputation, race stats and best lap
-  on each course post after every race; compare by rating, reputation or lap times on any course. Your entry
+- **Your name and the online leaderboard:** a new career starts by asking for a racer name (2 to 16
+  letters, numbers, spaces and . _ ' -) and joins the board with it straight away; your rating, reputation,
+  race stats, career earnings, distance on the water, deliveries and best lap on each course post after every
+  race. Compare by rating, reputation, earnings, distance or lap times on any course (earnings and distance
+  list everyone, rating and reputation those who have raced). Leave the board from the Leaderboard screen. Your entry
   belongs to your career (an id and secret kept in the save), so it moves with a save code. The numbers are
   the browser's own word (checked for sense, not proven), and leaving the board stops posting.
 - **Engine sound** (`src/race/EngineSound.js`): seven engine families, each recorded engines played as
@@ -84,15 +97,24 @@ pushing water: stay on the throttle through a turn.
 | Aquila Riptide 230 SC | Pro Ski | 230 hp jet | 67 mph | supercharged four-stroke |
 | Aquila Hydra RXP-325 | Pro Ski | 325 hp jet | 72 mph | supercharged four-stroke |
 | Stratos Bass Bullet 21 | Sport Boat | 250 hp outboard | 76 mph | V6 outboard |
+| Halyard Interceptor 9 RIB | Sport Boat | 2 x 300 hp outboards | 72 mph | outboards |
+| Bluefin 34 CC | Sport Boat | 3 x 350 hp outboards | 70 mph | outboards |
 | WaveCutter 38 (from Water Wars) | Sport Boat | 760 hp sterndrive | 82 mph | V8 |
 | Cigarra Apex 39 Offshore | Offshore | 2 x 1,100 hp sterndrives | 108 mph | V8s |
+| Velo Blade F1 Tunnel | Offshore | 425 hp race outboard | 124 mph | race outboard |
 | Marauder Twin Fang 42 Cat | Offshore | 2 x 1,350 hp surface drives | 138 mph | V8s |
 | Hydrodyne Thunderbolt U-1 | Unlimited | 3,000 hp turbine | 168 mph | gas turbine (no turbo option) |
 | Old Faithful (Water Wars' lobster boat) | Classic | 480 hp diesel | 34 mph | diesel |
 | Sportfisher 44 (from Water Wars) | Classic | 1,800 hp diesels | 46 mph | diesels |
+| Lombardi Aurelia 28 Runabout | Classic | 860 hp twin V8 inboards | 52 mph | V8s |
 
 The makers are fictional. The new craft are procedural models (`src/race/craft/`): each hull is drawn from
 parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footprint and its spray contacts.
+The v1.6 boats (`MoreBoats.js`) are a RIB with an inflatable collar and radar arch, a centre console with a
+T-top and triple outboards, an F1 tunnel boat with a safety cell, and a varnished mahogany runabout drawn from
+the reference renderings supplied for it (planked deck, burl topsides, chrome, red and cream leather). Every
+boat now carries navigation lights (`Fittings.js`), darkens at the waterline where its hull is wet, and wears
+your sponsor's colours.
 
 ## How it works
 
@@ -102,7 +124,8 @@ parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footpri
 | How tightly each craft turns (shared by the player, the AI and the time-trial targets) | `src/race/Turning.js` |
 | Craft models, riders, livery shader | `src/race/craft/` |
 | Vehicles, upgrades, career events | `src/race/Vehicles.js`, `Upgrades.js`, `Events.js` |
-| Regions, championships, sponsors | `src/race/Career.js` |
+| Regions, championships, sponsors and their home zones | `src/race/Career.js`, `SponsorRide.js` |
+| Delivery side jobs: docks, cargo, pay | `src/race/Deliveries.js` |
 | Courses, buoys, AI | `src/race/Course.js`, `CourseView.js`, `Tracks.js`, `AIRacer.js` |
 | Race flow, camera, HUD, menus, audio, save | `src/race/RaceGame.js`, `RaceCamera.js`, `RaceHUD.js`, `RaceMenu.js`, `RaceAudio.js`, `RaceState.js` |
 | Engine voices (granular recordings + synth layers, turbo, blow-off) | `src/race/EngineSound.js`; the loops are rebuilt by `tools/audio/build-engine.mjs` |
@@ -144,7 +167,13 @@ npx wrangler d1 execute wakesplash-leaderboard --remote --file=schema.sql
 npx wrangler deploy                                  # the custom domain route is in wrangler.toml
 ```
 
-Endpoints: `POST /v1/submit`, `GET /v1/top?by=rating|rep`, `GET /v1/laps?track=<track:class>`,
+An existing database from before v1.6 needs the new columns first (then deploy the worker, then the site):
+
+```
+npx wrangler d1 execute wakesplash-leaderboard --remote --file=migrations/0002_earnings.sql
+```
+
+Endpoints: `POST /v1/submit`, `GET /v1/top?by=rating|rep|earned|dist`, `GET /v1/laps?track=<track:class>`,
 `GET /v1/tracks`, `GET /v1/health`. Only the SHA-256 of each career's secret is stored; submits are
 rate-limited to one per 4 s per career and names pass a filter.
 

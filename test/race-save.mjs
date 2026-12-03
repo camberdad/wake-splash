@@ -1,6 +1,6 @@
 // The career save (no browser: an in-memory localStorage): results, rank, rating, backup, save codes.
 import { RaceState } from '../src/race/RaceState.js';
-import { SERIES_BY_ID, seriesRoster } from '../src/race/Career.js';
+import { SERIES_BY_ID, seriesRoster, SPONSOR_BY_ID } from '../src/race/Career.js';
 const mem = new Map();
 globalThis.localStorage = { getItem: ( k ) => mem.has( k ) ? mem.get( k ) : null, setItem: ( k, v ) => mem.set( k, String( v ) ), removeItem: ( k ) => mem.delete( k ) };
 let fails = 0;
@@ -54,15 +54,42 @@ ok( reload.series[ x.id ] && reload.series[ x.id ].done && reload.trophies[ x.id
 // a sponsor: the signing fee, bonuses for their goals, the target's bonus, the contract's end
 const d = new RaceState();
 ok( ! d.signSponsor( 'thunderoil' ), 'a sponsor out of your rank will not sign' );
-ok( d.signSponsor( 'saltspray' ) && d.money === 4000 + 1000 && ! d.signSponsor( 'harbourfuel' ), 'sign one sponsor (the fee paid), one at a time' );
+const sp0 = SPONSOR_BY_ID.saltspray;
+ok( d.signSponsor( 'saltspray' ) && d.money === 4000 + sp0.sign && ! d.signSponsor( 'harbourfuel' ), 'sign one sponsor (the fee paid), one at a time' );
 const r1 = d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 1, field: 6, first: 3000 } );
 ok( r1.pay === 750 + 750 && d.sponsor.left === 5, `a win pays their goals (${ r1.pay })` );
 const r2 = d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 3, field: 6, first: 3000 } );
-ok( r2.bonus === 3000 && r2.pay === 750 + 3000, 'the second podium hits the target: its bonus' );
+ok( r2.bonus === sp0.target.bonus && r2.pay === 750 + sp0.target.bonus, 'the second podium hits the target: its bonus' );
 for ( let i = 0; i < 4; i ++ ) d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 6, field: 6, first: 3000 } );
 ok( d.sponsor === null && d.sponsorsDone.saltspray === 1, 'the contract ends after its races' );
 d.rep = 300;
 d.signSponsor( 'kestrel' );
 ok( d.sponsorResult( { cls: 'sport', format: 'circuit', place: 1, field: 6, first: 30000 } ) === null && d.sponsor.left === 8, 'a jet ski sponsor ignores boat races' );
+
+
+// riding in the sponsor's zone: pay per km, the 5 km bonus, each speed bonus once; switching contracts
+const e = new RaceState();
+e.signSponsor( 'saltspray' );
+const ride = SPONSOR_BY_ID.saltspray.ride;
+const m0 = e.money;
+let got = 0;
+const evs = [];
+for ( let i = 0; i < 520; i ++ ) {
+
+	const r = e.sponsorRide( 10, 40, 'pwc-rec' );
+	got += r.pay;
+	evs.push( ...r.events );
+
+}
+
+ok( e.money - m0 === got && got === Math.round( 52 * ride.km / 10 ) + ride.every + ride.speeds[ 0 ][ 1 ] && evs.length === 2, `5.2 km in the zone at 40 mph pays $${ got } (per km, the 5 km bonus, the 35 mph bonus once)` );
+ok( e.sponsorRide( 50, 5, 'pwc-rec' ).pay === 0, 'idling in the zone pays nothing' );
+e.rep = 300;
+ok( e.switchSponsor( 'kestrel' ) && e.sponsor.id === 'kestrel' && e.sponsorRide( 100, 70, 'sport' ) === null, 'switch sponsors; a jet ski sponsor pays nothing for a boat in their zone' );
+// a delivery
+const before = e.money;
+e.recordDelivery( { ok: true, pay: 2400, km: 1.8 } );
+e.recordDelivery( { ok: false, km: 0.6 } );
+ok( e.money === before + 2400 && e.deliveries.done === 1 && e.deliveries.failed === 1 && new RaceState().load().deliveries.done === 1, 'deliveries pay, count and save' );
 
 process.exit( fails ? 1 : 0 );

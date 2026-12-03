@@ -158,6 +158,7 @@ export class CraftController {
 		this.humpK = def.type === 'boat' ? 0.16 : 0.12;
 		this.cd = Math.max( 1, ( P / vmax - this._baseDrag( vmax, m ) ) / ( vmax * vmax ) );
 		this.cd /= stats.dragMul || 1;
+		this.cd *= def.dragTrim || 1; // a hull whose shape runs faster or slower than the calibration expects
 		this.T0 = stats.launch * m * GRAV;
 		this.liftK = def.type === 'boat' ? 0.72 : 0.78;
 		this.subCap = Math.max( 0.4, ( lines.sheerY( 0.4 ) - lines.keelY( 0.4 ) ) * 1.3 );
