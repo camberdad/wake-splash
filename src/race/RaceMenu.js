@@ -151,6 +151,7 @@ export class RaceMenu {
 		const nav = h( 'div', 'ws-nav' );
 		nav.append(
 			this.btn( '<b>Career</b><span>Race round the island: regions, championships, sponsors</span>', 'big primary', () => this.show( 'events' ) ),
+			this.btn( '<b>Side Jobs <i class="ws-tag">Career option</i></b><span>Optional deliveries round the island for extra cash</span>', 'big career-extra', () => this.show( 'jobs' ) ),
 			this.btn( '<b>Garage</b><span>Upgrade and paint your craft</span>', 'big', () => {
 
 				this.garageId = st.selected;
@@ -159,7 +160,6 @@ export class RaceMenu {
 			} ),
 			this.btn( '<b>Dealership</b><span>Buy, or test ride any craft for free</span>', 'big', () => this.show( 'dealer' ) ),
 			this.btn( '<b>Free Ride</b><span>Take your craft out on the water</span>', 'big', () => g.freeRide() ),
-			this.btn( '<b>Side Jobs</b><span>Optional deliveries round the island for extra cash</span>', 'big', () => this.show( 'jobs' ) ),
 			this.btn( '<b>Career Stats</b><span>Your rank, rating, records and races</span>', 'big', () => this.show( 'stats' ) ),
 			this.btn( '<b>Leaderboard</b><span>Compare ranks and lap times online</span>', 'big', () => this.show( 'leaderboard' ) ),
 			this.btn( '<b>Settings</b><span>Difficulty, sound, graphics, save backup</span>', 'big', () => this.show( 'settings' ) ),
