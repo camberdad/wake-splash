@@ -1,5 +1,6 @@
 // The career save (no browser: an in-memory localStorage): results, rank, rating, backup, save codes.
 import { RaceState } from '../src/race/RaceState.js';
+import { SERIES_BY_ID, seriesRoster } from '../src/race/Career.js';
 const mem = new Map();
 globalThis.localStorage = { getItem: ( k ) => mem.has( k ) ? mem.get( k ) : null, setItem: ( k, v ) => mem.set( k, String( v ) ), removeItem: ( k ) => mem.delete( k ) };
 let fails = 0;
@@ -33,4 +34,35 @@ other.recordResult( { eventId: 'rec-duel', place: 2, prize: 600, field: 2, cls: 
 ok( other.stats.podiums === pod, 'losing a two-way duel is not a podium' );
 const lose = new RaceState().load().recordResult( { eventId: 'rec-bay', place: 6, prize: 250, field: 6, cls: 'pwc-rec', opponents: [ 0.3, 0.35, 0.4, 0.35, 0.3 ] } );
 ok( lose.ratingDelta < 0, `last place costs rating (${ lose.ratingDelta })` );
+
+// a championship: a season against the same field, points every round, the purse and trophy at the end
+const c = new RaceState();
+const x = SERIES_BY_ID[ 'harbour-rec' ];
+const ros = seriesRoster( x, c.number );
+c.seriesStart( x.id, ros );
+const names = ros.map( ( r ) => r.name );
+let last = null;
+for ( let i = 0; i < x.rounds.length; i ++ ) last = c.seriesRecord( x.id, i === 1 ? [ names[ 0 ], '__you', ...names.slice( 1 ) ] : [ '__you', ...names ] );
+const money0 = 4000;
+ok( last.final && last.final.pos === 1 && c.series[ x.id ].points.__you === 25 * 3 + 18 && c.trophies[ x.id ] === 1 && c.money === money0 + x.purse[ 0 ] && c.stats.titles === 1,
+	`a season won: ${ c.series[ x.id ].points.__you } pts, the title, ${ x.purse[ 0 ] } purse and the trophy` );
+ok( c.seriesRecord( x.id, [ '__you' ] ) === null, 'a finished season takes no more rounds' );
+c.save();
+const reload = new RaceState().load();
+ok( reload.series[ x.id ] && reload.series[ x.id ].done && reload.trophies[ x.id ] === 1, 'championships and trophies are saved' );
+
+// a sponsor: the signing fee, bonuses for their goals, the target's bonus, the contract's end
+const d = new RaceState();
+ok( ! d.signSponsor( 'thunderoil' ), 'a sponsor out of your rank will not sign' );
+ok( d.signSponsor( 'saltspray' ) && d.money === 4000 + 1000 && ! d.signSponsor( 'harbourfuel' ), 'sign one sponsor (the fee paid), one at a time' );
+const r1 = d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 1, field: 6, first: 3000 } );
+ok( r1.pay === 750 + 750 && d.sponsor.left === 5, `a win pays their goals (${ r1.pay })` );
+const r2 = d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 3, field: 6, first: 3000 } );
+ok( r2.bonus === 3000 && r2.pay === 750 + 3000, 'the second podium hits the target: its bonus' );
+for ( let i = 0; i < 4; i ++ ) d.sponsorResult( { cls: 'pwc-rec', format: 'circuit', place: 6, field: 6, first: 3000 } );
+ok( d.sponsor === null && d.sponsorsDone.saltspray === 1, 'the contract ends after its races' );
+d.rep = 300;
+d.signSponsor( 'kestrel' );
+ok( d.sponsorResult( { cls: 'sport', format: 'circuit', place: 1, field: 6, first: 30000 } ) === null && d.sponsor.left === 8, 'a jet ski sponsor ignores boat races' );
+
 process.exit( fails ? 1 : 0 );

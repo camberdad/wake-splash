@@ -1,6 +1,7 @@
 import { VEHICLES } from './Vehicles.js';
 import { UPGRADES, defaultUpgrades, upgradeCost, upgradeAllowed } from './Upgrades.js';
 import { rankFor, CLASS_REP } from './Events.js';
+import { SERIES_BY_ID, SERIES_POINTS, seriesStandings, SPONSOR_BY_ID, sponsorCovers } from './Career.js';
 
 // The career save: money, the garage (each craft's own upgrades and paint), the craft in use, event
 // results, lap records, your rank (reputation), your racing rating, stats by class and your recent races.
@@ -8,7 +9,9 @@ import { rankFor, CLASS_REP } from './Events.js';
 // save kept as a backup (a damaged save falls back to it). exportCode() / importCode() move a career to
 // another browser or device. online: the career's leaderboard identity (an id and a secret, made here; the
 // save code carries it, so a career moved to another device keeps its place on the board) and whether
-// you have joined the online leaderboard (src/race/Leaderboard.js).
+// you have joined the online leaderboard (src/race/Leaderboard.js). series: your championships (the round
+// you're on, the field you race, everyone's points); sponsor: your contract; trophies: the best finish in
+// each championship you've completed (Career.js).
 
 const KEY = 'wakesplash.save.v1';
 const BACKUP = KEY + '.bak';
@@ -77,6 +80,10 @@ export class RaceState {
 		this.created = Date.now();
 		this.lastSaved = 0;
 		this.online = newIdentity();
+		this.series = {};
+		this.sponsor = null;
+		this.sponsorsDone = {};
+		this.trophies = {};
 
 	}
 
@@ -156,6 +163,11 @@ export class RaceState {
 		this.lastSaved = d.lastSaved || 0;
 		const o = d.online;
 		if ( o && /^[0-9a-f-]{36}$/.test( o.id ) && /^[0-9a-f]{32,64}$/.test( o.secret ) ) this.online = { id: o.id, secret: o.secret, joined: !! o.joined };
+		this.series = {};
+		for ( const [ id, p ] of Object.entries( d.series || {} ) ) if ( SERIES_BY_ID[ id ] && p && Array.isArray( p.roster ) && p.points ) this.series[ id ] = { places: {}, ...p };
+		this.sponsor = d.sponsor && SPONSOR_BY_ID[ d.sponsor.id ] ? d.sponsor : null;
+		this.sponsorsDone = d.sponsorsDone || {};
+		this.trophies = d.trophies || {};
 		return this;
 
 	}
@@ -163,10 +175,11 @@ export class RaceState {
 	toJSON() {
 
 		return {
-			v: 2, money: this.money, garage: this.garage, selected: this.selected, name: this.name, number: this.number,
+			v: 3, money: this.money, garage: this.garage, selected: this.selected, name: this.name, number: this.number,
 			rep: this.rep, events: this.events, records: this.records, stats: this.stats, byClass: this.byClass,
 			history: this.history, rating: this.rating, peakRating: this.peakRating, settings: this.settings,
 			created: this.created, lastSaved: this.lastSaved, online: this.online,
+			series: this.series, sponsor: this.sponsor, sponsorsDone: this.sponsorsDone, trophies: this.trophies,
 		};
 
 	}
@@ -374,6 +387,132 @@ export class RaceState {
 		this.save();
 		const rankAfter = rankFor( this.rep ).index;
 		return { lapRecord, repGain, ratingDelta, rankUp: rankAfter > rankBefore ? rankFor( this.rep ) : null, firstWin };
+
+	}
+
+
+	// ---------------------------------------------------------------- championships
+
+	// a new season (or a restart): round 1, everyone on no points
+	seriesStart( id, roster ) {
+
+		const points = { __you: 0 };
+		for ( const r of roster ) points[ r.name ] = 0;
+		this.series[ id ] = { round: 0, roster, points, places: {}, done: false, started: Date.now(), final: 0 };
+		this.save();
+		return this.series[ id ];
+
+	}
+
+	// a round raced: order is the finishing order by name ('__you' for you); points for every place. At
+	// the end of the season: the purse, reputation and the trophy for the top three
+	seriesRecord( id, order ) {
+
+		const s = SERIES_BY_ID[ id ], p = this.series[ id ];
+		if ( ! s || ! p || p.done ) return null;
+		const gained = {};
+		order.forEach( ( name, i ) => {
+
+			const pts = SERIES_POINTS[ i ] || 0;
+			p.points[ name ] = ( p.points[ name ] || 0 ) + pts;
+			( p.places[ name ] || ( p.places[ name ] = [] ) ).push( i + 1 );
+			gained[ name ] = pts;
+
+		} );
+		p.round ++;
+		const standings = seriesStandings( p );
+		let final = null;
+		if ( p.round >= s.rounds.length ) {
+
+			p.done = true;
+			const pos = standings.findIndex( ( r ) => r.you ) + 1;
+			p.final = pos;
+			const purse = s.purse[ pos - 1 ] || 0, rep = s.repBonus[ pos - 1 ] || 0;
+			this.money += purse;
+			this.stats.earned += purse;
+			this.rep += rep;
+			if ( pos <= 3 ) this.trophies[ id ] = Math.min( this.trophies[ id ] || 9, pos );
+			this.stats.titles = ( this.stats.titles || 0 ) + ( pos === 1 ? 1 : 0 );
+			final = { pos, purse, rep };
+
+		}
+
+		this.save();
+		return { gained: gained.__you || 0, standings, final, round: p.round };
+
+	}
+
+	// ---------------------------------------------------------------- sponsors
+
+	signSponsor( id ) {
+
+		const sp = SPONSOR_BY_ID[ id ];
+		if ( ! sp || this.sponsor || this.rep < sp.rep ) return false;
+		this.money += sp.sign;
+		this.stats.earned += sp.sign;
+		this.sponsor = { id, left: sp.races, tally: { wins: 0, podiums: 0, clean: 0, endurance: 0 }, earned: sp.sign, hit: false };
+		this.save();
+		return true;
+
+	}
+
+	dropSponsor() {
+
+		this.sponsor = null;
+		this.save();
+
+	}
+
+	// a race under contract: the bonuses for its goals, the target's bonus once reached, the contract's
+	// end. first: the event's winning prize (the goals are shares of it)
+	sponsorResult( { cls, format, place, field, missed = 0, lapRecord = false, medal = 0, first = 0 } ) {
+
+		const c = this.sponsor;
+		const sp = c && SPONSOR_BY_ID[ c.id ];
+		if ( ! sp || ! sponsorCovers( sp, cls ) ) return null;
+		const trial = format === 'timetrial';
+		const win = trial ? medal === 1 : place === 1;
+		const podium = trial ? medal > 0 : place <= 3 && ( place === 1 || place < field );
+		const top = trial ? medal > 0 : place <= Math.ceil( field / 2 );
+		const met = { win, podium, finish: top, clean: ! trial && missed === 0 && field > 1, endurance: format === 'endurance' && top, lap: lapRecord };
+		const lines = [];
+		let pay = 0;
+		for ( const [ g, share ] of Object.entries( sp.goals ) ) if ( met[ g ] ) {
+
+			const v = Math.round( first * share / 50 ) * 50;
+			pay += v;
+			lines.push( [ g, v ] );
+
+		}
+
+		if ( win ) c.tally.wins ++;
+		if ( podium ) c.tally.podiums ++;
+		if ( met.clean ) c.tally.clean ++;
+		if ( met.endurance ) c.tally.endurance ++;
+		let bonus = 0;
+		const [ tk, tv ] = Object.entries( sp.target ).find( ( [ k ] ) => k !== 'bonus' );
+		if ( ! c.hit && c.tally[ tk ] >= tv ) {
+
+			c.hit = true;
+			bonus = sp.target.bonus;
+			pay += bonus;
+
+		}
+
+		c.left --;
+		c.earned += pay;
+		this.money += pay;
+		this.stats.earned += pay;
+		const ended = c.left <= 0;
+		if ( ended ) {
+
+			this.sponsorsDone[ c.id ] = ( this.sponsorsDone[ c.id ] || 0 ) + 1;
+			this.sponsor = null;
+
+		}
+
+		this.save();
+		return { name: sp.name, color: sp.color, pay, lines, bonus, ended, left: c.left, earned: c.earned };
 
 	}
 

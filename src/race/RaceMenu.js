@@ -1,13 +1,18 @@
 import { VEHICLES, VEHICLE_ORDER, CLASSES, LIVERY_STYLES, PAINT_SWATCHES } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
-import { EVENTS, FORMATS, RANKS, rankFor } from './Events.js';
+import { FORMATS, RANKS, rankFor, TRACK_REGION } from './Events.js';
+import { REGIONS, REGION, SERIES, SERIES_BY_ID, SPONSORS, SPONSOR_BY_ID, GOAL_TEXT, TARGET_TEXT, regionEvents, regionOpen, regionProgress, seriesStandings, seriesRoster, sponsorClasses } from './Career.js';
+import { CoursePath } from './Course.js';
 import { UPGRADES, UPGRADE_ORDER, craftStats, statBars, upgradeAllowed } from './Upgrades.js';
 import { fmt, ordinal } from './RaceGame.js';
 import { VERSION } from '../version.js';
 
 // The menus over the live 3D scene (your craft turning in the showroom behind them):
 //   main      career, garage, dealership, free ride, settings; your money, reputation and craft
-//   events    the career events by class: track, laps, conditions, entry, prizes, your best
+//   events    the career: the island map and its regions; a region's championships and events (track,
+//             laps, conditions, prizes, your best); your sponsor
+//   series    a championship: its rounds, the standings, start / next round / restart
+//   sponsors  your contract and the offers
 //   garage    your craft: choose one, fit performance parts, paint it, sell it
 //   dealer    every craft for sale: stats, preview it in the water, take a test ride, buy it
 //   settings  difficulty, units, camera, sound, graphics; reset the career
@@ -139,7 +144,7 @@ export class RaceMenu {
 		const left = h( 'div', 'ws-main-left' );
 		const nav = h( 'div', 'ws-nav' );
 		nav.append(
-			this.btn( '<b>Career</b><span>Race events for prize money</span>', 'big primary', () => this.show( 'events' ) ),
+			this.btn( '<b>Career</b><span>Race round the island: regions, championships, sponsors</span>', 'big primary', () => this.show( 'events' ) ),
 			this.btn( '<b>Garage</b><span>Upgrade and paint your craft</span>', 'big', () => {
 
 				this.garageId = st.selected;
@@ -248,88 +253,482 @@ export class RaceMenu {
 
 	screen_events( el ) {
 
-		const st = this.state, g = this.game;
+		const st = this.state;
 		const head = h( 'div', 'ws-head' );
 		head.append( this.back(), h( 'h2', '', 'Career' ) );
+		const c = st.sponsor, sp = c && SPONSOR_BY_ID[ c.id ];
+		head.append( this.btn( sp ? `<i style="background:${ sp.color }"></i>${ esc( sp.name ) } · ${ c.left } race${ c.left === 1 ? '' : 's' } left` : '💼 Find a sponsor', 'chip ws-head-chip' + ( sp ? '' : ' on' ), () => this.show( 'sponsors' ) ) );
 		el.append( head );
-		const owned = new Set( Object.keys( st.garage ).map( ( id ) => VEHICLES[ id ].class ) );
-		if ( ! this.eventClass ) this.eventClass = VEHICLES[ st.selected ].class;
-		const tabs = h( 'div', 'ws-tabs' );
-		for ( const [ k, c ] of Object.entries( CLASSES ) ) {
+		if ( ! this.region || ! regionOpen( st, this.region ) ) this.region = 'harbour';
+		const R = REGION[ this.region ];
+		const body = h( 'div', 'ws-career' );
+		// ---- the island
+		const left = h( 'div', 'ws-career-left' );
+		const mapBox = h( 'div', 'ws-cmap ws-glass' );
+		const cv = h( 'canvas', 'ws-cmap-c' );
+		cv.width = cv.height = 460;
+		mapBox.append( cv );
+		const open = REGIONS.filter( ( r ) => regionOpen( st, r.id ) ).length;
+		const troph = Object.values( st.trophies ).filter( ( v ) => v <= 3 ).length;
+		mapBox.append( h( 'div', 'ws-cmap-key', `<span>${ open }/${ REGIONS.length } regions open</span><span>🏆 ${ troph }/${ SERIES.length } championships</span>` ) );
+		left.append( mapBox );
+		this.drawCareerMap( cv );
+		cv.addEventListener( 'click', ( e ) => {
 
-			const t = this.btn( `<i style="background:${ c.color }"></i>${ c.name }${ owned.has( k ) ? '' : ' <em>🔒</em>' }`, 'tab' + ( k === this.eventClass ? ' on' : '' ), () => {
+			const b = cv.getBoundingClientRect();
+			const x = ( e.clientX - b.left ) * cv.width / b.width, y = ( e.clientY - b.top ) * cv.height / b.height;
+			let hit = null, best = 30;
+			for ( const r of REGIONS ) {
 
-				this.eventClass = k;
-				this.show( 'events' );
+				const [ px, py ] = this._mapXY( r.at[ 0 ], r.at[ 1 ], cv.width );
+				const d = Math.hypot( px - x, py - y );
+				if ( d < best ) {
 
-			} );
-			tabs.append( t );
+					best = d;
+					hit = r;
 
-		}
-
-		el.append( tabs );
-		const cls = CLASSES[ this.eventClass ];
-		const elig = Object.keys( st.garage ).filter( ( id ) => VEHICLES[ id ].class === this.eventClass );
-		const note = h( 'div', 'ws-note' );
-		note.innerHTML = elig.length
-			? `${ cls.blurb } Racing with: <b>${ VEHICLES[ elig.includes( st.selected ) ? st.selected : elig[ 0 ] ].name }</b>${ elig.length > 1 ? ' (change it in the garage)' : '' }`
-			: `${ cls.blurb } <b>You need a ${ cls.name } craft to enter</b>: see the dealership.`;
-		el.append( note );
-		const list = h( 'div', 'ws-events' );
-		for ( const ev of EVENTS.filter( ( e ) => e.class === this.eventClass ) ) {
-
-			const t = TRACKS[ ev.track ];
-			const res = st.events[ ev.id ];
-			const locked = st.rep < ( ev.rep || 0 );
-			const card = h( 'div', 'ws-event ws-glass' + ( locked ? ' locked' : '' ) );
-			const fmtId = ev.format || ( t.drag ? 'drag' : t.loop === false ? 'sprint' : 'circuit' );
-			const F = FORMATS[ fmtId ];
-			const trial = fmtId === 'timetrial';
-			const medal = ! res ? '' : trial ? ( [ '', '🥇', '🥈', '🥉' ][ res.medal ] || '' ) : ( res.best === 1 ? '🥇' : res.best === 2 ? '🥈' : res.best === 3 ? '🥉' : res.best < 99 ? ordinal( res.best ) : '' );
-			const sea = ev.sea || t.sea, hour = ev.time ?? t.time;
-			const lapsTxt = ! t.loop ? ( t.drag ? '1/8 mile' : 'point to point' ) : `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }`;
-			const need = rankFor( ev.rep || 0 );
-			card.innerHTML = `
-				<div class="ws-ev-top"><b>${ ev.name }</b><span class="ws-medal">${ medal }</span></div>
-				<div class="ws-ev-tags"><span class="ws-fmt ws-fmt-${ fmtId }">${ F.name }</span>${ ev.reverse ? '<span class="ws-fmt ws-fmt-rev">Reverse</span>' : '' }</div>
-				<div class="ws-ev-track">${ t.name } · ${ lapsTxt } · ${ ( ( t.loop ? ev.laps : 1 ) * this.trackLength( ev.track ) / 1000 ).toFixed( 1 ) } km</div>
-				<p>${ fmtId === 'duel' ? `One on one against <b>${ esc( ev.rival || 'a rival' ) }</b>. ` : '' }${ F.blurb } ${ t.blurb }</p>
-				<div class="ws-ev-meta">
-					<span>${ SEA_ICON[ sea ] || '' } ${ sea }</span><span>☀ ${ hourText( hour ) }</span><span>👥 ${ trial ? 'solo' : ev.field + ' racers' }</span>
-				</div>
-				<div class="ws-ev-money"><span>Entry <b>${ money( ev.entry ) }</b></span><span>${ trial ? 'Gold' : '1st' } <b>${ money( ev.prizes[ 0 ] ) }</b></span>${ ev.prizes[ 2 ] ? `<span>${ trial ? 'Bronze' : '3rd' } <b>${ money( ev.prizes[ 2 ] ) }</b></span>` : '' }</div>
-				${ res && res.bestTime ? `<div class="ws-ev-best">Best: ${ trial ? ( [ 'no medal', 'gold', 'silver', 'bronze' ][ res.medal || 0 ] ) : ordinal( res.best ) } · ${ fmt( res.bestTime ) } · ${ res.wins } win${ res.wins === 1 ? '' : 's' }</div>` : '' }`;
-			const act = h( 'div', 'ws-ev-act' );
-			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ need.color }">${ need.name }</b> (${ ev.rep } rep)` ) );
-			else if ( ! elig.length ) act.append( this.btn( `Buy a ${ cls.name }`, 'small', () => {
-
-				this.dealerClass = this.eventClass;
-				this.show( 'dealer' );
-
-			} ) );
-			else {
-
-				act.append( this.btn( 'Race', 'primary', async () => {
-
-					if ( st.money < ev.entry ) return this.toast( 'Not enough money for the entry fee' );
-					const r = await g.startEvent( ev );
-					if ( r && r.error ) {
-
-						this.loading( false );
-						this.toast( r.error );
-
-					}
-
-				} ) );
+				}
 
 			}
 
-			card.append( act );
-			list.append( card );
+			if ( hit ) this.pickRegion( hit.id );
+
+		} );
+		const list = h( 'div', 'ws-cregions' );
+		for ( const r of REGIONS ) {
+
+			const isOpen = regionOpen( st, r.id ), pr = regionProgress( st, r.id );
+			list.append( this.btn( `<i style="background:${ r.color }"></i>${ r.name }${ isOpen ? ` <em>${ pr.won + pr.titles }/${ pr.total }</em>` : ' <em>🔒</em>' }`, 'chip' + ( r.id === this.region ? ' on' : '' ) + ( isOpen ? '' : ' dim' ), () => this.pickRegion( r.id ) ) );
 
 		}
 
-		el.append( list );
+		left.append( list );
+		body.append( left );
+		// ---- the region
+		const right = h( 'div', 'ws-career-right' );
+		const pr = regionProgress( st, R.id );
+		const rh = h( 'div', 'ws-region ws-glass' );
+		rh.innerHTML = `
+			<div class="ws-region-top"><i style="background:${ R.color }"></i><b>${ R.name }</b><span>${ pr.won } / ${ pr.events } events won · ${ pr.titles } / ${ pr.series } titles</span></div>
+			<p>${ R.blurb }</p>
+			<div class="ws-rank-bar"><i style="width:${ ( pr.frac * 100 ).toFixed( 0 ) }%;background:${ R.color }"></i></div>`;
+		right.append( rh );
+		// classes raced here
+		const evs = regionEvents( R.id ), sers = SERIES.filter( ( x ) => x.region === R.id );
+		const here = Object.keys( CLASSES ).filter( ( k ) => evs.some( ( e ) => e.class === k ) || sers.some( ( x ) => x.class === k ) );
+		const owned = new Set( Object.keys( st.garage ).map( ( id ) => VEHICLES[ id ].class ) );
+		if ( this.eventClass !== 'all' && ! here.includes( this.eventClass ) ) this.eventClass = here.includes( VEHICLES[ st.selected ].class ) ? VEHICLES[ st.selected ].class : 'all';
+		const tabs = h( 'div', 'ws-tabs small' );
+		tabs.append( this.btn( 'All', 'tab' + ( this.eventClass === 'all' ? ' on' : '' ), () => {
+
+			this.eventClass = 'all';
+			this.show( 'events' );
+
+		} ) );
+		for ( const k of here ) tabs.append( this.btn( `<i style="background:${ CLASSES[ k ].color }"></i>${ CLASSES[ k ].name }${ owned.has( k ) ? '' : ' <em>🔒</em>' }`, 'tab' + ( k === this.eventClass ? ' on' : '' ), () => {
+
+			this.eventClass = k;
+			this.show( 'events' );
+
+		} ) );
+		right.append( tabs );
+		const show = ( e ) => this.eventClass === 'all' || e.class === this.eventClass;
+		const list2 = h( 'div', 'ws-events' );
+		const shownSeries = sers.filter( show );
+		if ( shownSeries.length ) {
+
+			list2.append( h( 'div', 'ws-sect', 'Championships' ) );
+			for ( const x of shownSeries ) list2.append( this.seriesCard( x ) );
+
+		}
+
+		const shown = evs.filter( show );
+		const endu = shown.filter( ( e ) => e.format === 'endurance' ), rest = shown.filter( ( e ) => e.format !== 'endurance' );
+		if ( rest.length ) list2.append( h( 'div', 'ws-sect', 'Events' ) );
+		for ( const ev of rest ) list2.append( this.eventCard( ev ) );
+		if ( endu.length ) list2.append( h( 'div', 'ws-sect', 'Endurance' ) );
+		for ( const ev of endu ) list2.append( this.eventCard( ev ) );
+		if ( ! shown.length && ! shownSeries.length ) list2.append( h( 'p', 'ws-note', 'Nothing for this class here.' ) );
+		right.append( list2 );
+		body.append( right );
+		el.append( body );
+
+	}
+
+	pickRegion( id ) {
+
+		const r = REGION[ id ];
+		if ( ! regionOpen( this.state, id ) ) {
+
+			const need = rankFor( r.rep );
+			return this.toast( `${ r.name } opens at ${ need.name } (${ r.rep } rep)` );
+
+		}
+
+		this.region = id;
+		this.show( 'events' );
+
+	}
+
+	// the island map: world x, z to canvas pixels
+	_mapXY( x, z, W ) {
+
+		const X0 = - 1150, Z0 = - 1170, SPAN = 2300;
+		return [ ( x - X0 ) / SPAN * W, ( z - Z0 ) / SPAN * W ];
+
+	}
+
+	coursePath( id ) {
+
+		const c = this._paths || ( this._paths = {} );
+		if ( ! c[ id ] ) c[ id ] = new CoursePath( TRACKS[ id ], this.game.app.terrainData );
+		return c[ id ];
+
+	}
+
+	drawCareerMap( cv ) {
+
+		const st = this.state, W = cv.width, ctx = cv.getContext( '2d' );
+		// the sea and the island from the terrain's heights (drawn once)
+		if ( ! this._mapImg ) {
+
+			const N = 200, img = document.createElement( 'canvas' );
+			img.width = img.height = N;
+			const ic = img.getContext( '2d' ), data = ic.createImageData( N, N );
+			const T = this.game.app.terrainData;
+			for ( let j = 0; j < N; j ++ ) for ( let i = 0; i < N; i ++ ) {
+
+				const x = - 1150 + ( i + 0.5 ) / N * 2300, z = - 1170 + ( j + 0.5 ) / N * 2300;
+				const hgt = T ? T.heightAt( x, z ) : - 30;
+				let r, g, b;
+				if ( hgt > 6 ) {
+
+					const k = Math.min( 1, ( hgt - 6 ) / 90 );
+					r = 52 + 60 * k; g = 96 + 40 * k; b = 58 + 40 * k;
+
+				} else if ( hgt > 0 ) {
+
+					r = 214; g = 200; b = 150;
+
+				} else {
+
+					const k = Math.min( 1, - hgt / 28 );
+					r = 40 * ( 1 - k ) + 6; g = 170 * ( 1 - k ) + 38; b = 200 * ( 1 - k ) + 78;
+
+				}
+
+				const o = ( j * N + i ) * 4;
+				data.data[ o ] = r; data.data[ o + 1 ] = g; data.data[ o + 2 ] = b; data.data[ o + 3 ] = 255;
+
+			}
+
+			ic.putImageData( data, 0, 0 );
+			this._mapImg = img;
+
+		}
+
+		ctx.imageSmoothingEnabled = true;
+		ctx.drawImage( this._mapImg, 0, 0, W, W );
+		// the courses: every region's faintly, this region's bright
+		ctx.lineJoin = 'round';
+		for ( const pass of [ 0, 1 ] ) for ( const [ tid, reg ] of Object.entries( TRACK_REGION ) ) {
+
+			const on = reg === this.region;
+			if ( ( pass === 1 ) !== on ) continue;
+			const path = this.coursePath( tid );
+			ctx.beginPath();
+			for ( let k = 0; k < path.n; k += 4 ) {
+
+				const [ x, y ] = this._mapXY( path.x[ k ], path.z[ k ], W );
+				k === 0 ? ctx.moveTo( x, y ) : ctx.lineTo( x, y );
+
+			}
+
+			if ( path.loop ) ctx.closePath();
+			ctx.strokeStyle = on ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.16)';
+			ctx.lineWidth = on ? 5 : 1.5;
+			ctx.stroke();
+			if ( on ) {
+
+				ctx.strokeStyle = REGION[ reg ].color;
+				ctx.lineWidth = 2.5;
+				ctx.stroke();
+
+			}
+
+		}
+
+		// the regions
+		ctx.textAlign = 'center';
+		for ( const r of REGIONS ) {
+
+			const [ x, y ] = this._mapXY( r.at[ 0 ], r.at[ 1 ], W );
+			const isOpen = regionOpen( st, r.id ), sel = r.id === this.region, pr = regionProgress( st, r.id );
+			ctx.beginPath();
+			ctx.arc( x, y, sel ? 15 : 12, 0, Math.PI * 2 );
+			ctx.fillStyle = isOpen ? r.color : 'rgba(40,46,56,0.9)';
+			ctx.fill();
+			ctx.lineWidth = sel ? 3 : 1.5;
+			ctx.strokeStyle = sel ? '#fff' : 'rgba(0,0,0,0.6)';
+			ctx.stroke();
+			// progress round the marker
+			if ( isOpen && pr.frac > 0 ) {
+
+				ctx.beginPath();
+				ctx.arc( x, y, ( sel ? 15 : 12 ) + 4, - Math.PI / 2, - Math.PI / 2 + Math.PI * 2 * pr.frac );
+				ctx.strokeStyle = '#ffd23f';
+				ctx.lineWidth = 3;
+				ctx.stroke();
+
+			}
+
+			ctx.font = '600 12px system-ui, sans-serif';
+			ctx.fillStyle = isOpen ? '#10141a' : '#9aa6b4';
+			ctx.fillText( isOpen ? String( pr.won + pr.titles ) : '🔒', x, y + 4 );
+			ctx.font = `700 ${ sel ? 14 : 12 }px system-ui, sans-serif`;
+			ctx.lineWidth = 3;
+			ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+			const ly = y + ( r.at[ 1 ] < - 900 ? - 22 : 30 );
+			ctx.strokeText( r.name, x, ly );
+			ctx.fillStyle = isOpen ? '#fff' : '#9aa6b4';
+			ctx.fillText( r.name, x, ly );
+
+		}
+
+	}
+
+	// a championship's card in its region
+	seriesCard( x ) {
+
+		const st = this.state, prog = st.series[ x.id ];
+		const locked = st.rep < x.rep;
+		const elig = Object.keys( st.garage ).filter( ( id ) => VEHICLES[ id ].class === x.class );
+		const cls = CLASSES[ x.class ];
+		const tro = st.trophies[ x.id ];
+		const card = h( 'div', 'ws-event ws-series ws-glass' + ( locked ? ' locked' : '' ) );
+		let status = '';
+		if ( prog && prog.done ) status = `Finished ${ ordinal( prog.final ) } · ${ prog.points.__you } pts`;
+		else if ( prog ) {
+
+			const pos = seriesStandings( prog ).findIndex( ( r ) => r.you ) + 1;
+			status = `Round ${ prog.round + 1 } of ${ x.rounds.length } next · ${ prog.points.__you } pts · ${ ordinal( pos ) } in the standings`;
+
+		}
+
+		card.innerHTML = `
+			<div class="ws-ev-top"><b>${ x.name }</b><span class="ws-medal">${ tro ? [ '', '🏆', '🥈', '🥉' ][ tro ] : '' }</span></div>
+			<div class="ws-ev-tags"><span class="ws-fmt ws-fmt-series">Championship</span><span class="ws-fmt" style="--c:${ cls.color }">${ cls.name }</span><span class="ws-fmt">${ x.rounds.length } rounds</span>${ x.rounds.some( ( r ) => r[ 2 ] && r[ 2 ].format === 'endurance' ) ? '<span class="ws-fmt ws-fmt-endurance">Endurance final</span>' : '' }</div>
+			<div class="ws-ev-track">${ x.rounds.map( ( [ t, , o = {} ] ) => `${ TRACKS[ t ].name }${ o.reverse ? ' (rev)' : '' }` ).join( ' → ' ) }</div>
+			<p>${ x.blurb } ${ x.field - 1 } named rivals, the same all season; points 25-18-15-12-10-8.</p>
+			<div class="ws-ev-money"><span>Title <b>${ money( x.purse[ 0 ] ) }</b></span><span>2nd <b>${ money( x.purse[ 1 ] ) }</b></span><span>Round win <b>${ money( x.events[ 0 ].prizes[ 0 ] ) }</b></span></div>
+			${ status ? `<div class="ws-ev-best">${ status }</div>` : '' }`;
+		const act = h( 'div', 'ws-ev-act' );
+		if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ rankFor( x.rep ).color }">${ rankFor( x.rep ).name }</b> (${ x.rep } rep)` ) );
+		else if ( ! elig.length ) act.append( this.btn( `Buy a ${ cls.name }`, 'small', () => {
+
+			this.dealerClass = x.class;
+			this.show( 'dealer' );
+
+		} ) );
+		else act.append( this.btn( prog && ! prog.done ? `Round ${ prog.round + 1 }` : prog ? 'View' : 'Enter', 'primary', () => this.show( 'series', x.id ) ) );
+		card.append( act );
+		return card;
+
+	}
+
+	eventCard( ev ) {
+
+		const st = this.state, g = this.game;
+		const t = TRACKS[ ev.track ];
+		const cls = CLASSES[ ev.class ];
+		const elig = Object.keys( st.garage ).filter( ( id ) => VEHICLES[ id ].class === ev.class );
+		const res = st.events[ ev.id ];
+		const locked = st.rep < ( ev.rep || 0 );
+		const card = h( 'div', 'ws-event ws-glass' + ( locked ? ' locked' : '' ) );
+		const fmtId = ev.format || ( t.drag ? 'drag' : t.loop === false ? 'sprint' : 'circuit' );
+		const F = FORMATS[ fmtId ];
+		const trial = fmtId === 'timetrial';
+		const medal = ! res ? '' : trial ? ( [ '', '🥇', '🥈', '🥉' ][ res.medal ] || '' ) : ( res.best === 1 ? '🥇' : res.best === 2 ? '🥈' : res.best === 3 ? '🥉' : res.best < 99 ? ordinal( res.best ) : '' );
+		const sea = ev.sea || t.sea, hour = ev.time ?? t.time;
+		const lapsTxt = ! t.loop ? ( t.drag ? '1/8 mile' : 'point to point' ) : `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }`;
+		const need = rankFor( ev.rep || 0 );
+		const stops = fmtId === 'endurance' ? ( ev.stops || 1 ) : 0;
+		card.innerHTML = `
+			<div class="ws-ev-top"><b>${ ev.name }</b><span class="ws-medal">${ medal }</span></div>
+			<div class="ws-ev-tags"><span class="ws-fmt ws-fmt-${ fmtId }">${ F.name }</span>${ this.eventClass === 'all' ? `<span class="ws-fmt" style="--c:${ cls.color }">${ cls.name }</span>` : '' }${ ev.reverse ? '<span class="ws-fmt ws-fmt-rev">Reverse</span>' : '' }${ stops ? `<span class="ws-fmt ws-fmt-pit">⛽ ${ stops } stop${ stops > 1 ? 's' : '' }</span>` : '' }</div>
+			<div class="ws-ev-track">${ t.name } · ${ lapsTxt } · ${ ( ( t.loop ? ev.laps : 1 ) * this.trackLength( ev.track ) / 1000 ).toFixed( 1 ) } km</div>
+			<p>${ fmtId === 'duel' ? `One on one against <b>${ esc( ev.rival || 'a rival' ) }</b>. ` : '' }${ F.blurb } ${ t.blurb }</p>
+			<div class="ws-ev-meta">
+				<span>${ SEA_ICON[ sea ] || '' } ${ sea }</span><span>☀ ${ hourText( hour ) }</span><span>👥 ${ trial ? 'solo' : ev.field + ' racers' }</span>
+			</div>
+			<div class="ws-ev-money"><span>${ trial ? 'Gold' : '1st' } <b>${ money( ev.prizes[ 0 ] ) }</b></span>${ ev.prizes[ 1 ] ? `<span>${ trial ? 'Silver' : '2nd' } <b>${ money( ev.prizes[ 1 ] ) }</b></span>` : '' }${ ev.prizes[ 2 ] ? `<span>${ trial ? 'Bronze' : '3rd' } <b>${ money( ev.prizes[ 2 ] ) }</b></span>` : '' }</div>
+			${ res && res.bestTime ? `<div class="ws-ev-best">Best: ${ trial ? ( [ 'no medal', 'gold', 'silver', 'bronze' ][ res.medal || 0 ] ) : ordinal( res.best ) } · ${ fmt( res.bestTime ) } · ${ res.wins } win${ res.wins === 1 ? '' : 's' }</div>` : '' }`;
+		const act = h( 'div', 'ws-ev-act' );
+		if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ need.color }">${ need.name }</b> (${ ev.rep } rep)` ) );
+		else if ( ! elig.length ) act.append( this.btn( `Buy a ${ cls.name }`, 'small', () => {
+
+			this.dealerClass = ev.class;
+			this.show( 'dealer' );
+
+		} ) );
+		else act.append( this.btn( 'Race', 'primary', () => this.race( ev ) ) );
+		card.append( act );
+		return card;
+
+	}
+
+	async race( ev ) {
+
+		const r = await this.game.startEvent( ev );
+		if ( r && r.error ) {
+
+			this.loading( false );
+			this.toast( r.error );
+
+		}
+
+	}
+
+	// ---------------------------------------------------------------- a championship
+
+	screen_series( el, id ) {
+
+		const st = this.state, x = SERIES_BY_ID[ id || this.seriesId ];
+		if ( ! x ) return this.show( 'events' );
+		this.seriesId = x.id;
+		const prog = st.series[ x.id ];
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back( 'events' ), h( 'h2', '', x.name ) );
+		el.append( head );
+		const wrap = h( 'div', 'ws-series-page' );
+		// the rounds
+		const rounds = h( 'div', 'ws-ladder ws-glass' );
+		const mine = prog ? prog.places.__you || [] : [];
+		rounds.innerHTML = `<div class="ws-card-kicker">${ REGION[ x.region ].name } · ${ CLASSES[ x.class ].name } · ${ x.rounds.length } rounds</div><p class="ws-note">${ x.blurb }</p>` + x.events.map( ( ev, i ) => {
+
+			const t = TRACKS[ ev.track ];
+			const done = i < mine.length, next = prog && ! prog.done && i === prog.round;
+			const what = ev.format === 'endurance' ? `endurance · ${ ev.laps } laps · ⛽ ${ ev.stops || 1 }` : ! t.loop ? 'sprint' : `${ ev.laps } lap${ ev.laps > 1 ? 's' : '' }`;
+			return `<div class="ws-round${ done ? ' done' : '' }${ next ? ' next' : '' }"><span class="n">${ i + 1 }</span><b>${ t.name }${ ev.reverse ? ' (reverse)' : '' }</b><span>${ what }</span><span class="r">${ done ? `${ ordinal( mine[ i ] ) } · +${ [ 25, 18, 15, 12, 10, 8, 6, 4, 2, 1 ][ mine[ i ] - 1 ] || 0 }` : next ? '▶ next' : '' }</span></div>`;
+
+		} ).join( '' ) + `<div class="ws-ev-money"><span>Title <b>${ money( x.purse[ 0 ] ) }</b> +${ x.repBonus[ 0 ] } rep</span><span>2nd <b>${ money( x.purse[ 1 ] ) }</b></span><span>3rd <b>${ money( x.purse[ 2 ] ) }</b></span></div>`;
+		wrap.append( rounds );
+		// the standings
+		const tab = h( 'div', 'ws-ladder ws-glass' );
+		if ( prog ) {
+
+			const rows = seriesStandings( prog );
+			const by = Object.fromEntries( prog.roster.map( ( r ) => [ r.name, r ] ) );
+			tab.innerHTML = `<div class="ws-card-kicker">Standings${ prog.done ? ' · final' : ` · after ${ prog.round } of ${ x.rounds.length }` }</div>` + rows.map( ( r, i ) => `<div class="ws-stand${ r.you ? ' me' : '' }"><span class="p">${ i + 1 }</span><span class="n">${ r.you ? st.number : by[ r.name ] ? by[ r.name ].number : '' }</span><b>${ esc( r.you ? ( st.name || 'You' ) : r.name ) }</b><span class="pl">${ r.places.map( ( q ) => q === 1 ? '🥇' : q ).join( ' ' ) }</span><span class="pts">${ r.pts }</span></div>` ).join( '' );
+
+		} else tab.innerHTML = '<div class="ws-card-kicker">Standings</div><p class="ws-note">The field is drawn when you enter: the same rivals race every round, and every place scores.</p>';
+		wrap.append( tab );
+		el.append( wrap );
+		// what next
+		const act = h( 'div', 'ws-series-act' );
+		const elig = Object.keys( st.garage ).filter( ( vid ) => VEHICLES[ vid ].class === x.class );
+		if ( st.rep < x.rep ) act.append( h( 'span', 'ws-lock', `🔒 Rank: ${ rankFor( x.rep ).name } (${ x.rep } rep)` ) );
+		else if ( ! elig.length ) act.append( this.btn( `Buy a ${ CLASSES[ x.class ].name }`, 'primary', () => {
+
+			this.dealerClass = x.class;
+			this.show( 'dealer' );
+
+		} ) );
+		else if ( ! prog || prog.done ) act.append( this.btn( prog ? 'Race the season again' : 'Enter the championship', 'primary big', () => {
+
+			st.seriesStart( x.id, seriesRoster( x, st.number ) );
+			this.show( 'series', x.id );
+
+		} ) );
+		else {
+
+			const ev = x.events[ prog.round ];
+			act.append( this.btn( `<b>Race round ${ prog.round + 1 }</b><span>${ TRACKS[ ev.track ].name }${ ev.format === 'endurance' ? ' · endurance' : '' }</span>`, 'primary big', () => this.race( ev ) ) );
+			act.append( this.btn( 'Restart the season', 'ghost danger', () => {
+
+				if ( ! confirm( `Restart the ${ x.name }? Your points so far go, and a new field is drawn.` ) ) return;
+				st.seriesStart( x.id, seriesRoster( x, st.number ) );
+				this.show( 'series', x.id );
+
+			} ) );
+
+		}
+
+		el.append( act );
+
+	}
+
+	// ---------------------------------------------------------------- sponsors
+
+	screen_sponsors( el ) {
+
+		const st = this.state;
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back( 'events' ), h( 'h2', '', 'Sponsors' ) );
+		el.append( head );
+		const goals = ( sp ) => Object.entries( sp.goals ).map( ( [ k, v ] ) => `<li>${ GOAL_TEXT[ k ] }: <b>${ Math.round( v * 100 ) }%</b> of the winner’s prize</li>` ).join( '' );
+		const target = ( sp ) => {
+
+			const [ k, v ] = Object.entries( sp.target ).find( ( [ q ] ) => q !== 'bonus' );
+			return [ k, v ];
+
+		};
+
+		const c = st.sponsor, cur = c && SPONSOR_BY_ID[ c.id ];
+		if ( cur ) {
+
+			const [ tk, tv ] = target( cur );
+			const box = h( 'div', 'ws-sponsor cur ws-glass' );
+			box.innerHTML = `
+				<div class="ws-card-kicker">Your sponsor</div>
+				<div class="ws-sp-name" style="color:${ cur.color }">${ esc( cur.name ) }</div>
+				<p>${ cur.blurb }</p>
+				<ul>${ goals( cur ) }</ul>
+				<div class="ws-ev-money"><span>Races left <b>${ c.left } / ${ cur.races }</b></span><span>Earned <b>${ money( c.earned ) }</b></span><span>Target <b>${ Math.min( c.tally[ tk ], tv ) } / ${ tv } ${ TARGET_TEXT[ tk ] }</b>${ c.hit ? ' ✓' : ` → ${ money( cur.target.bonus ) }` }</span></div>
+				<p class="ws-note">Counts races in ${ sponsorClasses( cur ) }.</p>`;
+			const end = this.btn( 'End the contract', 'ghost danger small', () => {
+
+				if ( ! confirm( `End your contract with ${ cur.name }? You keep what they've paid, and lose the rest.` ) ) return;
+				st.dropSponsor();
+				this.show( 'sponsors' );
+
+			} );
+			box.append( end );
+			el.append( box );
+
+		} else el.append( h( 'p', 'ws-note', 'Sign with a sponsor: a signing fee now, a bonus for every race that meets their goals, and a big one for hitting their target before the contract runs out. One at a time.' ) );
+
+		const grid = h( 'div', 'ws-sponsors' );
+		for ( const sp of SPONSORS ) {
+
+			const [ tk, tv ] = target( sp );
+			const locked = st.rep < sp.rep;
+			const card = h( 'div', 'ws-sponsor ws-glass' + ( locked ? ' locked' : '' ) + ( cur && cur.id === sp.id ? ' on' : '' ) );
+			card.innerHTML = `
+				<div class="ws-sp-name" style="color:${ sp.color }">${ esc( sp.name ) }</div>
+				<p>${ sp.blurb }</p>
+				<ul>${ goals( sp ) }</ul>
+				<div class="ws-ev-money"><span>Signing <b>${ money( sp.sign ) }</b></span><span>${ sp.races } races</span><span>${ tv } ${ TARGET_TEXT[ tk ] } → <b>${ money( sp.target.bonus ) }</b></span></div>
+				<p class="ws-note">${ sponsorClasses( sp ) }${ st.sponsorsDone[ sp.id ] ? ` · ${ st.sponsorsDone[ sp.id ] } contract${ st.sponsorsDone[ sp.id ] > 1 ? 's' : '' } done` : '' }</p>`;
+			const act = h( 'div', 'ws-ev-act' );
+			if ( locked ) act.append( h( 'span', 'ws-lock', `🔒 Rank: <b style="color:${ rankFor( sp.rep ).color }">${ rankFor( sp.rep ).name }</b> (${ sp.rep } rep)` ) );
+			else if ( cur ) act.append( h( 'span', 'ws-lock', cur.id === sp.id ? 'Your sponsor' : 'One sponsor at a time' ) );
+			else act.append( this.btn( `Sign · +${ money( sp.sign ) }`, 'primary', () => {
+
+				if ( st.signSponsor( sp.id ) ) {
+
+					this.toast( `Signed with ${ sp.name }: +${ money( sp.sign ) }` );
+					this.show( 'sponsors' );
+
+				}
+
+			} ) );
+			card.append( act );
+			grid.append( card );
+
+		}
+
+		el.append( grid );
 
 	}
 
@@ -780,6 +1179,15 @@ export class RaceMenu {
 
 		} ).join( '' );
 		right.append( cls );
+		const champ = h( 'div', 'ws-ladder ws-glass' );
+		champ.innerHTML = '<div class="ws-card-kicker">Championships</div>' + SERIES.map( ( x ) => {
+
+			const t = st.trophies[ x.id ], p = st.series[ x.id ];
+			const now = p && ! p.done ? `round ${ p.round + 1 } of ${ x.rounds.length }` : '';
+			return `<div class="ws-kv"><span>${ x.name } · ${ REGION[ x.region ].name }</span><b>${ t ? [ '', '🏆 Champion', '🥈 2nd', '🥉 3rd' ][ t ] : p && p.done ? ordinal( p.final ) : now || '—' }</b></div>`;
+
+		} ).join( '' );
+		right.append( champ );
 		const rec = h( 'div', 'ws-ladder ws-glass' );
 		const recs = Object.entries( st.records );
 		rec.innerHTML = '<div class="ws-card-kicker">Lap records</div>' + ( recs.length ? recs.map( ( [ key, t ] ) => {
@@ -962,6 +1370,25 @@ export class RaceMenu {
 
 	}
 
+	// a championship after a round: the points you scored, the standings, and at the end the title
+	seriesResult( x, S ) {
+
+		const st = this.state, prog = st.series[ x.id ];
+		const rows = S.standings;
+		const me = rows.findIndex( ( r ) => r.you );
+		const show = rows.slice( 0, 4 );
+		if ( me >= 4 ) show.push( rows[ me ] );
+		const by = Object.fromEntries( ( prog ? prog.roster : [] ).map( ( r ) => [ r.name, r ] ) );
+		const F = S.final;
+		const box = h( 'div', 'ws-res-series' );
+		box.innerHTML = `
+			<div class="ws-res-series-head"><b>${ x.name }</b><span>${ F ? 'Final standings' : `After round ${ S.round } of ${ x.rounds.length }` } · +${ S.gained } pts</span></div>
+			${ show.map( ( r ) => `<div class="ws-stand${ r.you ? ' me' : '' }"><span class="p">${ rows.indexOf( r ) + 1 }</span><span class="n">${ r.you ? st.number : by[ r.name ] ? by[ r.name ].number : '' }</span><b>${ esc( r.you ? ( st.name || 'You' ) : r.name ) }</b><span class="pts">${ r.pts }</span></div>` ).join( '' ) }
+			${ F ? `<div class="ws-rankup"><span>${ F.pos === 1 ? 'Champion!' : F.pos <= 3 ? 'On the podium' : 'Season over' }</span><b>${ F.pos === 1 ? '🏆 ' : '' }${ ordinal( F.pos ) } in the championship</b><small>${ F.purse ? `+${ money( F.purse ) } · ` : '' }+${ F.rep } rep</small></div>` : '' }`;
+		return box;
+
+	}
+
 	// ---------------------------------------------------------------- pause
 
 	screen_pause( el ) {
@@ -1016,24 +1443,48 @@ export class RaceMenu {
 		const sum = h( 'div', 'ws-res-sum' );
 		sum.innerHTML = `
 			<span>Prize <b>${ money( R.prize ) }</b></span>
-			<span>Entry <b>-${ money( R.entry ) }</b></span>
+			${ R.pits !== null && R.pits !== undefined ? `<span>Pit stops <b>${ R.pits }</b></span>` : '' }
 			<span>Best lap <b>${ fmt( R.bestLap ) }</b>${ R.lapRecord ? ' <em>RECORD!</em>' : R.prevRecord ? ` <small>record ${ fmt( R.prevRecord ) }</small>` : '' }</span>
 			${ R.missed ? `<span>Missed gates <b>${ R.missed } (+${ R.penalty }s)</b></span>` : '' }
 			<span>Reputation <b>+${ R.repGain || 0 }</b>${ R.firstWin ? ' <em>FIRST WIN!</em>' : '' }</span>
 			${ trial ? '' : `<span>Rating <b>${ this.state.rating }</b> <small class="${ ( R.ratingDelta || 0 ) >= 0 ? 'up' : 'down' }">${ ( R.ratingDelta || 0 ) >= 0 ? '+' : '' }${ R.ratingDelta || 0 }</small></span>` }`;
 		box.append( sum );
+		if ( R.series && ev ) box.append( this.seriesResult( SERIES_BY_ID[ ev.series ], R.series ) );
+		if ( R.sponsor ) {
+
+			const S = R.sponsor;
+			box.append( h( 'div', 'ws-res-sponsor', `<span style="color:${ S.color }">${ esc( S.name ) }</span>${ S.lines.length ? S.lines.map( ( [ k, v ] ) => `<span>${ GOAL_TEXT[ k ] } <b>+${ money( v ) }</b></span>` ).join( '' ) : '<span>No bonus this time</span>' }${ S.bonus ? `<span class="hit">Target hit! <b>+${ money( S.bonus ) }</b></span>` : '' }<small>${ S.ended ? `Contract complete · ${ money( S.earned ) } in all` : `${ S.left } race${ S.left === 1 ? '' : 's' } left on the contract` }</small>` ) );
+
+		}
+
 		if ( R.rankUp ) box.append( h( 'div', 'ws-rankup', `<span>Rank up!</span><b style="color:${ R.rankUp.color }">${ R.rankUp.name }</b><small>New events are open in the career.</small>` ) );
 		const saved = h( 'div', 'ws-res-saved', '✓ Career saved<span class="ws-res-board"></span>' );
 		box.append( saved );
 		this.boardUpdate( R, saved );
 		const act = h( 'div', 'ws-res-act' );
-		act.append( this.btn( 'Continue', 'primary', () => g.toMenu() ) );
-		act.append( this.btn( `Race again · ${ money( ev ? ev.entry : 0 ) }`, 'ghost', async () => {
+		const quick = race && race.quick;
+		act.append( this.btn( 'Continue', 'primary', () => {
 
-			if ( this.state.money < ev.entry ) return this.toast( 'Not enough money for the entry fee' );
-			await g.startEvent( ev );
+			g.toMenu();
+			if ( ev && ! quick ) {
+
+				if ( ev.series ) this.show( 'series', ev.series );
+				else {
+
+					this.region = ev.region;
+					this.show( 'events' );
+
+				}
+
+			}
 
 		} ) );
+		if ( ev && ev.series && R.series && ! R.series.final ) {
+
+			const x = SERIES_BY_ID[ ev.series ];
+			act.append( this.btn( `Next: round ${ R.series.round + 1 }`, 'ghost', () => this.race( x.events[ R.series.round ] ) ) );
+
+		} else if ( ev && ! ev.series ) act.append( this.btn( 'Race again', 'ghost', () => this.race( ev ) ) );
 		box.append( act );
 		el.append( box );
 

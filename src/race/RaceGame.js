@@ -3,6 +3,7 @@ import { VEHICLES, MPH } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY, RIVAL_LIVERY, FORMATS, trialTargets } from './Events.js';
 import { RaceState } from './RaceState.js';
+import { SERIES_BY_ID } from './Career.js';
 import { Leaderboard } from './Leaderboard.js';
 import { craftStats, defaultUpgrades, UPGRADE_ORDER, UPGRADES } from './Upgrades.js';
 import { buildCraftAsset } from './craft/CraftFactory.js';
@@ -25,6 +26,8 @@ import { BoatSpray } from '../player/BoatSpray.js';
 //           garage, dealership, free ride, settings)
 //   free    free ride: your craft, anywhere on the water
 //   race    an event: the flyover, the start lights, the race (gates, laps, the field), the finish, results
+//           (a championship round: its season's named field, points; an endurance race: fuel, wear and
+//           the pit pontoon; a sponsor's bonuses)
 //
 // It owns the camera (RaceCamera), drives the player's craft (App.boatCtl, a CraftController), runs the
 // AI field and the course, and keeps the career save (RaceState).
@@ -37,6 +40,16 @@ export const SEA_PRESETS = {
 };
 
 const SHOWROOM = { x: 18, z: 150, heading: Math.PI * 0.82 };
+
+// an endurance race's numbers: the pit pontoon, the tank (m of flat-out running: the stops it takes),
+// the fill rate (a full tank in 7 s), the wear (half the engine's condition over the race, flat out with
+// no stop)
+export function raceEndurance( path, terrain, laps, stops ) {
+
+	const pit = path.pitBox( terrain ), tank = path.enduranceTank( laps, stops, pit.s );
+	return { pit, tank, refuel: tank / 7, wear: 0.5 / ( laps * path.length ), laps, L: path.length, stops };
+
+}
 const GATE_MARGIN = 2.5; // m of slack either side of a gate
 const MISS_PENALTY = 3; // s
 const _v = new Vector3(), _w = new Vector3(), _a = new Vector3(), _b = new Vector3();
@@ -238,7 +251,9 @@ export class RaceGame {
 		const elig = this.eligible( ev );
 		const id = craft && elig.includes( craft ) ? craft : elig.includes( st.selected ) ? st.selected : elig[ 0 ];
 		if ( ! id ) return { error: 'You need a craft of this class' };
-		if ( st.money < ev.entry && ! quick ) return { error: 'Not enough money for the entry fee' };
+		// a championship round: its season's field, in order
+		const prog = ev.series ? st.series[ ev.series ] : null;
+		if ( ev.series && ( ! prog || prog.done || prog.round !== ev.round ) ) return { error: 'Start the championship first' };
 		if ( ! quick ) st.select( id );
 		this.endRace();
 		if ( this.menu ) this.menu.loading( true, `Heading to ${ TRACKS[ ev.track ].name }…` );
@@ -250,7 +265,7 @@ export class RaceGame {
 		const format = ev.format || ( track.drag ? 'drag' : track.loop === false ? 'sprint' : 'circuit' );
 		// the field (a time trial is you alone; a duel one rival)
 		const diff = DIFFICULTY[ st.settings.difficulty ] || DIFFICULTY.normal;
-		const n = format === 'timetrial' ? 0 : format === 'duel' ? 1 : Math.min( this.ai.length, ( ev.field || 6 ) - 1 );
+		const n = format === 'timetrial' ? 0 : format === 'duel' ? 1 : prog ? Math.min( this.ai.length, prog.roster.length ) : Math.min( this.ai.length, ( ev.field || 6 ) - 1 );
 		let pool = CLASS_FIELD[ ev.class ] || [ id ];
 		// a rival brings the class's fastest craft
 		if ( format === 'duel' ) pool = [ pool.slice().sort( ( a, b2 ) => VEHICLES[ b2 ].topSpeed - VEHICLES[ a ].topSpeed )[ 0 ] ];
@@ -272,17 +287,20 @@ export class RaceGame {
 			}
 
 			if ( gi === pSlot ) gi ++;
-			const vid = pool[ ( i + Math.floor( Math.random() * pool.length ) ) % pool.length ];
+			const ros = prog ? prog.roster[ i ] : null;
+			const vid = ros && VEHICLES[ ros.vid ] ? ros.vid : pool[ ( i + Math.floor( Math.random() * pool.length ) ) % pool.length ];
 			const lvl = Math.max( 0, ( ev.ai || 0 ) + diff.ai + ( Math.random() - 0.5 ) * 1.2 );
 			const ups = defaultUpgrades();
 			for ( const k of UPGRADE_ORDER ) ups[ k ] = Math.max( 0, Math.min( UPGRADES[ k ].levels.length - 1, Math.round( lvl * ( k === 'nitrous' || k === 'turbo' ? 0.6 : 1 ) + ( Math.random() - 0.5 ) ) ) );
 			const asset = await buildCraftAsset( vid );
 			const rival = format === 'duel';
-			const skill = Math.max( 0.05, Math.min( 1, ( ev.skill || 0.5 ) + diff.skill + ( rival ? 0 : ( Math.random() - 0.5 ) * 0.25 ) ) );
+			const skill = Math.max( 0.05, Math.min( 1, ( ros ? ros.skill + ( Math.random() - 0.5 ) * 0.06 : ( ev.skill || 0.5 ) + ( rival ? 0 : ( Math.random() - 0.5 ) * 0.25 ) ) + diff.skill ) );
 			let number;
 			do number = 2 + Math.floor( Math.random() * 97 ); while ( number === st.number );
 			if ( rival ) number = 1;
-			r.setup( { id: vid, upgrades: ups, livery: rival ? RIVAL_LIVERY : livs[ i % livs.length ], name: rival ? ( ev.rival || 'The Rival' ) : names[ i ], number, skill, asset } );
+			if ( ros ) number = ros.number;
+			const livery = rival ? RIVAL_LIVERY : ros ? AI_LIVERIES[ ros.liv % AI_LIVERIES.length ] : livs[ i % livs.length ];
+			r.setup( { id: vid, upgrades: ups, livery, name: rival ? ( ev.rival || 'The Rival' ) : ros ? ros.name : names[ i ], number, skill, asset } );
 			r.eliminated = false;
 			if ( r.mask && asset.hullVolume ) {
 
@@ -309,7 +327,7 @@ export class RaceGame {
 		b.place( slot.x, slot.z, slot.yaw );
 		b.berth = { position: new Vector3( slot.x, 0, slot.z ), heading: slot.yaw };
 		const p = this.player;
-		Object.assign( p, { name: st.name || 'You', number: st.number, finished: false, finishTime: null, penalty: 0, lapTimes: [], lap: 0, nextGate: 1, gateLap: 0, lastGate: 0, wrongT: 0, missed: 0, eliminated: false, elimPlace: 0 } );
+		Object.assign( p, { name: st.name || 'You', number: st.number, finished: false, finishTime: null, penalty: 0, lapTimes: [], lap: 0, nextGate: 1, gateLap: 0, lastGate: 0, wrongT: 0, missed: 0, misses: [], eliminated: false, elimPlace: 0, fuel: null, cond: 1, pits: 0, inPit: false, pitForgive: false, lastStop: 0 } );
 		const pr = path.project( slot.x, slot.z );
 		p.s = path.loop && pr.s > path.length / 2 ? pr.s - path.length : pr.s;
 		p.progress = p.s;
@@ -321,12 +339,24 @@ export class RaceGame {
 			racers: [ p, ...this.ai.filter( ( r ) => r.active ) ], results: null, quick,
 			grid, finishAt: null, elimRound: 0,
 			targets: format === 'timetrial' ? trialTargets( path, laps, myStats.topMph, turn ) : null,
+			endurance: null,
 		};
-		// the entry fee, once the race is set up
-		if ( ! quick ) {
+		// endurance: a tank that lasts the race over ( stops + 1 ) flat out, the pit pontoon past the line
+		if ( format === 'endurance' && path.loop ) {
 
-			st.money -= ev.entry;
-			st.save();
+			const E = raceEndurance( path, this.app.terrainData, laps, ev.stops || 1 );
+			const tank = E.tank;
+			this.race.endurance = E;
+			p.fuel = tank;
+			for ( const r of this.race.racers ) if ( ! r.isPlayer ) {
+
+				r.fuel = tank;
+				r.tank = tank;
+				r.cond = 1;
+
+			}
+
+			this.course.showPit( E.pit );
 
 		}
 
@@ -343,8 +373,10 @@ export class RaceGame {
 		if ( this.hud ) {
 
 			this.hud.startRace( this.race );
-			const F = FORMATS[ format ], T = this.race.targets;
-			this.hud.flash( `${ F.name.toUpperCase() }${ ev.reverse ? ' · REVERSE' : '' }`, 3000, 'lap', T ? `Gold ${ fmt( T.gold ) } · Silver ${ fmt( T.silver ) } · Bronze ${ fmt( T.bronze ) }` : format === 'duel' ? `vs ${ ev.rival || 'your rival' }` : F.blurb );
+			const F = FORMATS[ format ], T = this.race.targets, E = this.race.endurance;
+			const sub = T ? `Gold ${ fmt( T.gold ) } · Silver ${ fmt( T.silver ) } · Bronze ${ fmt( T.bronze ) }` : format === 'duel' ? `vs ${ ev.rival || 'your rival' }`
+				: E ? `${ ev.stops || 1 } stop${ ( ev.stops || 1 ) > 1 ? 's' : '' } flat out · the pit is past the line on the ${ E.pit.side > 0 ? 'left' : 'right' }` : prog ? `Round ${ ev.round + 1 } of ${ SERIES_BY_ID[ ev.series ].rounds.length }` : F.blurb;
+			this.hud.flash( `${ prog ? SERIES_BY_ID[ ev.series ].name.toUpperCase() : F.name.toUpperCase() }${ ev.reverse ? ' · REVERSE' : '' }`, 3200, 'lap', sub );
 
 		}
 		// the flyover: from ahead of the grid, along it, to behind the player
@@ -365,15 +397,13 @@ export class RaceGame {
 	restartRace() {
 
 		if ( ! this.race ) return;
-		const ev = this.race.ev;
-		// the entry fee isn't charged twice for a restart
-		this.state.money += ev.entry;
-		this.startEvent( ev );
+		this.startEvent( this.race.ev );
 
 	}
 
 	endRace() {
 
+		this.app.boatCtl.powerMul = 1;
 		if ( ! this.race ) return;
 		this.race = null;
 		this.course.show( null );
@@ -619,9 +649,11 @@ export class RaceGame {
 		const go = race.phase === 'go' || race.phase === 'done';
 		// ---- the player along the course
 		this.trackPlayer( race, dt );
+		this.updatePit( race, dt );
 		// ---- the AI
 		const ctx = this._ctx || ( this._ctx = {} );
 		ctx.path = path; ctx.go = go; ctx.countdown = race.phase === 'countdown'; ctx.time = this.time; ctx.racers = race.racers; ctx.terrain = this.app.terrainData;
+		ctx.endurance = race.endurance;
 		for ( const r of race.racers ) {
 
 			if ( r.isPlayer || ! r.active ) continue;
@@ -742,10 +774,11 @@ export class RaceGame {
 			const off = ( b.position.x - gate.x ) * gate.nx + ( b.position.z - gate.z ) * gate.nz;
 			const ok = Math.abs( off ) <= gate.width / 2 + GATE_MARGIN;
 			if ( ok ) this.audio.gate();
-			else {
+			else if ( p.pitForgive ) { /* back out of the pit lane: no penalty */ } else {
 
 				p.penalty += MISS_PENALTY;
 				p.missed ++;
+				( p.misses || ( p.misses = [] ) ).push( p.s );
 				this.audio.miss();
 				if ( this.hud ) this.hud.flash( `MISSED GATE  +${ MISS_PENALTY }s`, 1600, 'warn' );
 
@@ -780,6 +813,7 @@ export class RaceGame {
 
 			p.nextGate = ( p.nextGate + 1 ) % ( path.loop ? G.length : G.length + 1 );
 			p.lastGate = gi;
+			if ( ! p.inPit ) p.pitForgive = false;
 
 		}
 
@@ -790,6 +824,72 @@ export class RaceGame {
 		if ( p.wrongT > 1.2 && this.hud ) this.hud.warn( 'WRONG WAY', 'R  back on the course' );
 		// off course (far from the line): a nudge
 		if ( Math.abs( p.lat ) > path.track.width * 2.5 && this.hud ) this.hud.warn( 'OFF COURSE', 'R  back on the course' );
+
+	}
+
+	// endurance: the player's fuel and wear, the pit stop (alongside the pontoon, nearly stopped: it fills
+	// up and mends while you wait), the engine's power (worn: a little less; dry: barely moving)
+	updatePit( race, dt ) {
+
+		const b = this.app.boatCtl, p = this.player, E = race.endurance;
+		if ( ! E || p.fuel === null ) {
+
+			b.powerMul = 1;
+			return;
+
+		}
+
+		if ( race.phase === 'go' && ! p.finished ) {
+
+			const thr = b.hold ? 0 : Math.max( 0, b.throttle );
+			const d = Math.max( 0, b.forwardSpeed ) * dt;
+			p.fuel = Math.max( 0, p.fuel - d * ( 0.35 + 0.65 * Math.pow( thr, 1.5 ) ) * ( b.boost > 0 ? 1.5 : 1 ) );
+			p.cond = Math.max( 0, p.cond - d * thr * E.wear - ( this._landing > 0.4 ? this._landing * 0.02 : 0 ) );
+			const near = Math.hypot( b.position.x - E.pit.x, b.position.z - E.pit.z ) < 14;
+			const slow = Math.abs( b.forwardSpeed ) < 4;
+			if ( near && slow && ( p.inPit || p.fuel < E.tank * 0.99 || p.cond < 0.97 ) ) {
+
+				if ( ! p.inPit ) {
+
+					p.inPit = true;
+					p.pitIn = race.time;
+					p.pits ++;
+					this.audio.gate();
+					// the pit lane: gates missed lining up for the pontoon (the last 220 m) cost nothing
+					const lane = ( p.misses || [] ).filter( ( at ) => p.s - at < 220 );
+					if ( lane.length ) {
+
+						p.misses = p.misses.filter( ( at ) => p.s - at >= 220 );
+						p.missed -= lane.length;
+						p.penalty = Math.max( 0, p.penalty - lane.length * MISS_PENALTY );
+
+					}
+
+					if ( this.hud ) this.hud.flash( 'PIT STOP', 1400, 'lap', `Filling up · hold still${ lane.length ? ' · pit lane: no penalty' : '' }` );
+
+				}
+
+				p.pitForgive = true;
+				p.fuel = Math.min( E.tank, p.fuel + E.refuel * dt );
+				p.cond = Math.min( 1, p.cond + dt * 0.25 );
+				if ( p.fuel >= E.tank && p.cond >= 1 && ! p._pitFull ) {
+
+					p._pitFull = true;
+					if ( this.hud ) this.hud.flash( 'FULL · GO GO GO', 1400, 'go', `${ ( race.time - p.pitIn ).toFixed( 1 ) }s stop` );
+
+				}
+
+			} else if ( p.inPit ) {
+
+				p.inPit = false;
+				p._pitFull = false;
+				p.lastStop = race.time - p.pitIn;
+
+			}
+
+		}
+
+		b.powerMul = p.fuel > 0 ? 0.88 + 0.12 * p.cond : 0.12;
 
 	}
 
@@ -854,10 +954,14 @@ export class RaceGame {
 			eventId: ev.id, eventName: ev.name, place, prize, time, bestLap, trackKey, field: order.length, cls: ev.class,
 			format: race.format, medal, craft: this._craftId, opponents: order.filter( ( r ) => ! r.isPlayer ).map( ( r ) => r.skill ?? 0.5 ),
 		} );
+		// a championship round: points for everyone; a sponsor's bonuses
+		const series = ! race.quick && ev.series ? this.state.seriesRecord( ev.series, order.map( ( r ) => r.isPlayer ? '__you' : r.name ) ) : null;
+		const sponsor = race.quick ? null : this.state.sponsorResult( { cls: ev.class, format: race.format, place, field: order.length, missed: p.missed, lapRecord: res.lapRecord, medal, first: ev.prizes[ 0 ] || 0 } );
 		race.results = {
-			order, place, prize, bestLap, lapRecord: res.lapRecord, prevRecord, entry: ev.entry, penalty: p.penalty, missed: p.missed,
+			order, place, prize, bestLap, lapRecord: res.lapRecord, prevRecord, penalty: p.penalty, missed: p.missed,
 			format: race.format, medal, targets: T, time, eliminated: p.eliminated,
 			repGain: res.repGain, ratingDelta: res.ratingDelta, rankUp: res.rankUp, firstWin: res.firstWin,
+			series, sponsor, pits: race.endurance ? p.pits : null,
 		};
 		if ( this.menu ) this.menu.show( 'results', race.results );
 		if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();

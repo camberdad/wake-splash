@@ -100,6 +100,26 @@ function archGeometry( width ) {
 
 }
 
+// the pit pontoon (endurance races): a yellow and black floating deck along the course, a fuel pump, tyre
+// fenders on its outer edge and a tall mast with a chequered PIT flag (the deck's long side faces the course)
+function pitGeometry() {
+
+	const k = new GeoKit();
+	const L = 16, W = 4.5;
+	k.add( 'p', box( W, 0.55, L ).applyMatrix4( mat4( 0, 0.12, 0 ) ), { color: 0xffc21a, rough: 0.55 } );
+	for ( const z of [ - L / 2 + 0.4, L / 2 - 0.4 ] ) k.add( 'p', box( W + 0.05, 0.6, 0.5 ).applyMatrix4( mat4( 0, 0.12, z ) ), { color: 0x16181b, rough: 0.6 } );
+	for ( let z = - L / 2 + 2; z < L / 2 - 1; z += 3 ) k.add( 'p', cylinder( 0.38, 0.38, 0.5, 14 ).applyMatrix4( mat4( - W / 2 - 0.2, 0.15, z, Math.PI / 2, 0, 0 ) ), { color: 0x16181b, rough: 0.8 } );
+	// the pump
+	k.add( 'p', box( 0.9, 1.7, 0.7 ).applyMatrix4( mat4( W / 2 - 1, 1.25, 0 ) ), { color: 0xd81a1a, rough: 0.4 } );
+	k.add( 'p', box( 0.92, 0.5, 0.72 ).applyMatrix4( mat4( W / 2 - 1, 1.9, 0 ) ), { color: 0xf4f5f6, rough: 0.4 } );
+	for ( const g of tube( [ [ W / 2 - 1.45, 1.4, 0 ], [ W / 2 - 1.9, 0.9, 0.3 ], [ - W / 2 + 0.6, 0.5, 0.8 ] ], 0.05, 6 ) ) k.add( 'p', g, { color: 0x111111, rough: 0.6 } );
+	// the mast and its flag
+	k.add( 'p', cylinder( 0.08, 0.1, 8, 10 ).applyMatrix4( mat4( W / 2 - 0.4, 4.4, L / 2 - 1 ) ), { color: 0xdddddd, rough: 0.3, metal: 0.8 } );
+	k.add( 'p', box( 0.05, 1.4, 2.4 ).applyMatrix4( mat4( W / 2 - 0.4, 7.6, L / 2 - 2.3 ) ), { color: 0xffffff, rough: 0.7, pattern: PAT.checker } );
+	return k.merged( 'p' );
+
+}
+
 export class CourseView {
 
 	constructor( { scene, query } ) {
@@ -126,6 +146,19 @@ export class CourseView {
 
 		this.archGeo = new Map();
 		this.arches = [];
+		this.pit = new Mesh( pitGeometry(), this.material );
+		this.pit.castShadow = true;
+		this.pit.receiveShadow = true;
+		this.pit.visible = false;
+		this.group.add( this.pit );
+		// a beam of light over the pit, so it can be found from across the course
+		const pitBeam = glowMaterial( 'beam', new Color( 0xffc21a ).multiplyScalar( 14 ) );
+		pitBeam.set( 'amp', 0.7 );
+		this.pitBeam = new Mesh( cylinder( 0.6, 0.6, 1, 16, 1, true ).applyMatrix4( mat4( 0, 0.5, 0 ) ), pitBeam );
+		this.pitBeam.visible = false;
+		this.pitBeam.frustumCulled = false;
+		this.pitBeam.layers.set( LAYERS.TRANSPARENT );
+		this.group.add( this.pitBeam );
 		// beacons over the next gate (a light on a mast above each mark)
 		const bm = standard( { color: 0x000000, emissive: 0x3dffb0, emissiveIntensity: 40 } );
 		const bg = sphere( 0.22, 12, 8 );
@@ -174,9 +207,24 @@ export class CourseView {
 
 	}
 
+	// the pit pontoon at a CoursePath.pitBox (null: none)
+	showPit( box ) {
+
+		this.pitBox = box;
+		this.pit.visible = this.pitBeam.visible = !! box;
+		if ( ! box ) return;
+		// the fendered long side toward the course (local -x is to starboard of the heading)
+		this.pit.position.set( box.x, 0, box.z );
+		this.pit.rotation.set( 0, box.yaw + ( box.side < 0 ? Math.PI : 0 ), 0 );
+		this.pitBeam.position.set( box.x, 1, box.z );
+		this.pitBeam.scale.set( 1, BEAM_H * 0.8, 1 );
+
+	}
+
 	show( path ) {
 
 		this.path = path;
+		if ( ! path ) this.showPit( null );
 		for ( const a of this.arches ) this.group.remove( a );
 		this.arches = [];
 		const G = path ? path.gates.slice( 0, MAX_GATES ) : [];
@@ -317,6 +365,7 @@ export class CourseView {
 
 		} );
 		for ( const a of this.arches ) a.position.y = - 0.05 + Math.sin( this.time * 1.1 ) * 0.04;
+		if ( this.pit.visible ) this.pit.position.y = - 0.1 + Math.sin( this.time * 0.9 + 1 ) * 0.05;
 
 	}
 

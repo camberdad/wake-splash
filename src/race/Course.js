@@ -286,6 +286,70 @@ export class CoursePath {
 
 	}
 
+	// the pit pontoon for an endurance race: beside the course halfway from the start line to the first gate,
+	// clear of the gates, on the side with the deeper water. lat: its offset from the line (+ = left)
+	pitBox( terrain = null ) {
+
+		const s = this.gates.length > 1 ? this.gates[ 1 ].s * 0.5 : 40;
+		const off = this.track.width / 2 + 16;
+		let best = null;
+		for ( const side of [ 1, - 1 ] ) {
+
+			let d = Infinity;
+			for ( let k = - 40; k <= 30; k += 10 ) {
+
+				const q = this.at( s + k );
+				for ( const f of [ 0.6, 1, 1.3 ] ) d = Math.min( d, terrain ? - terrain.heightAt( q.x + q.nx * off * f * side, q.z + q.nz * off * f * side ) : 10 );
+
+			}
+
+			if ( ! best || d > best.d ) best = { side, d };
+
+		}
+
+		const p = this.at( s );
+		const lat = off * best.side;
+		return { s, lat, side: best.side, depth: best.d, x: p.x + p.nx * lat, z: p.z + p.nz * lat, tx: p.tx, tz: p.tz, nx: p.nx, nz: p.nz, yaw: Math.atan2( p.tx, p.tz ) };
+
+	}
+
+	// an endurance race's tank (m of flat-out running): the least that finishes `laps` with `stops` stops,
+	// stopping only where you can (the pit, once a lap, from the grid 40 m behind the line), and a little
+	// over: enough slack to drive, not enough to skip a stop
+	enduranceTank( laps, stops, pitS, slack = 1.07 ) {
+
+		const L = this.length, end = laps * L;
+		const passes = [];
+		for ( let k = 0; k < laps; k ++ ) passes.push( pitS + k * L );
+		const ok = ( T ) => {
+
+			let pos = - 40, n = 0;
+			while ( end - pos > T ) {
+
+				let best = null;
+				for ( const q of passes ) if ( q > pos && q - pos <= T ) best = q;
+				if ( best === null || ++ n > stops ) return false;
+				pos = best;
+
+			}
+
+			return true;
+
+		};
+
+		let lo = end / ( stops + 1 ), hi = end + 40;
+		for ( let i = 0; i < 40; i ++ ) {
+
+			const m = ( lo + hi ) / 2;
+			if ( ok( m ) ) hi = m;
+			else lo = m;
+
+		}
+
+		return hi * slack;
+
+	}
+
 	// start grid: slots behind the start line, two or three abreast, staggered
 	grid( count, rowGap = 9, abreast = 3 ) {
 

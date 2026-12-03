@@ -1,11 +1,11 @@
 {
   "name": "wake-splash",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5189",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/race-craft.mjs && node test/race-rest.mjs && node test/race-physics.mjs && node test/race-save.mjs && node tools/race/tracks.mjs dist-tracks.png"
+    "test": "node test/race-craft.mjs && node test/race-rest.mjs && node test/race-physics.mjs && node test/race-save.mjs && node test/race-career.mjs && node tools/race/tracks.mjs dist-tracks.png"
   },
   "devDependencies": {
     "three": "^0.170.0",

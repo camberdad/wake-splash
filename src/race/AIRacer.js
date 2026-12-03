@@ -16,6 +16,9 @@ import { applyLivery } from './craft/CraftMaterial.js';
 //   * the water: four GPU water probes (bow, stern, port, starboard) set its heave, pitch and roll; it
 //     flies off a crest that falls away faster than gravity, and lands
 //   * skill (0..1): how close to the craft's limits it drives, how late it brakes
+//   * endurance races (ctx.endurance): it burns fuel as the player does and wears its engine; coming up
+//     to the pit on a lap it can't finish the race (or the next lap) without fuel, it pulls over to the
+//     pontoon, stops, fills up (longer for a less skilled crew) and rejoins
 //
 // The race (RaceGame) reads progress / lap / s and resolves contact with the player and the others.
 
@@ -113,7 +116,107 @@ export class AIRacer {
 		this.rpm = 0.12;
 		this.steer = 0;
 		this.vel.set( 0, 0, 0 );
+		// endurance (RaceGame sets fuel / tank when the race needs them)
+		this.fuel = null;
+		this.tank = 0;
+		this.cond = 1;
+		this.pitPlan = false;
+		this.pitT = 0;
+		this.pits = 0;
+		this.pitLane = null;
+		this._pitLap = - 1;
 		this.pose( 0 );
+
+	}
+
+	// endurance: the fuel and the pit stop. Returns the engine's share of its power, and sets the speed cap
+	// (this._pitV) and the lane (this.pitLane) for a pit stop
+	_endurance( dt, ctx, go ) {
+
+		const E = ctx.endurance;
+		this._pitV = Infinity;
+		if ( ! E || this.fuel === null ) return 1;
+		const path = ctx.path, L = path.length;
+		const dPit = ( ( ( E.pit.s - this.s ) % L ) + L ) % L;
+		if ( go && ! this.finished ) {
+
+			// coming up to the pit: in this time, or can it make the next pass (and the finish)?
+			const lap = Math.floor( ( this.s - E.pit.s ) / L );
+			if ( ! this.pitPlan && dPit < 420 && dPit > 120 && this._pitLap !== lap ) {
+
+				this._pitLap = lap;
+				// (by its own burn so far: the nitrous drinks)
+				const rate = Math.max( 1, this._burnRate || 1 );
+				const left = ( E.laps * L - this.progress ) * rate;
+				const margin = 1.02 + 0.03 * ( 1 - this.skill );
+				if ( left > this.fuel && ( this.fuel < ( dPit + L ) * rate * margin || this.cond < 0.4 ) ) this.pitPlan = true;
+
+			}
+
+			if ( this.pitPlan ) {
+
+				if ( this.pitT > 0 ) {
+
+					// in the pit: filling up
+					this.pitT -= dt;
+					this._pitV = 0;
+					this.pitLane = E.pit.lat;
+					this.fuel = Math.min( this.tank, this.fuel + E.refuel * dt );
+					this.cond = Math.min( 1, this.cond + dt * 0.25 );
+					if ( this.pitT <= 0 ) {
+
+						this.pitPlan = false;
+						this.pits ++;
+						this.pitLane = null;
+						this.fuel = Math.max( this.fuel, this._pitFill );
+
+					}
+
+				} else {
+
+					const passed = dPit > L - 40;
+					const d = passed ? 0 : dPit;
+					if ( d < 180 + this.u * 3 ) this.pitLane = E.pit.lat;
+					// brake to a stop at the pontoon (at what the reverse bucket / drive can really do)
+					const brake = 0.7 * this.T0 * 0.55 / this.m + 0.6;
+					this._pitV = Math.max( 1.5, Math.sqrt( 2 * brake * Math.max( 0, d - 4 ) ) );
+					if ( ( d < 10 || passed ) && this.u < 5 ) {
+
+						// what it needs to the flag (and a little), or a full tank
+						const need = ( E.laps * L - this.progress ) * Math.max( 1, this._burnRate || 1 ) * ( 1.05 + 0.05 * ( 1 - this.skill ) );
+						this._pitFill = Math.min( this.tank, need );
+						this.pitT = Math.max( 0, this._pitFill - this.fuel ) / E.refuel + ( this.cond < 0.95 ? 1.5 : 0 ) + 1.2 * ( 1 - this.skill ) + Math.random() * 0.8;
+						this.u = 0;
+
+					} else if ( passed && this.u >= 4 ) {
+
+						// overshot it: round again
+						this.pitPlan = false;
+						this.pitLane = null;
+
+					}
+
+				}
+
+			}
+
+		}
+
+		if ( ! this.pitPlan ) this.pitLane = null;
+		return this.fuel > 0 ? 0.88 + 0.12 * this.cond : 0.12;
+
+	}
+
+	_burn( dt, ctx, boost ) {
+
+		const E = ctx.endurance;
+		if ( ! E || this.fuel === null || this.pitT > 0 ) return;
+		const thr = Math.max( 0, this.throttle );
+		const d = this.u * dt;
+		const used = d * ( 0.35 + 0.65 * Math.pow( thr, 1.5 ) ) * ( boost > 1 ? 1.5 : 1 );
+		this.fuel = Math.max( 0, this.fuel - used );
+		if ( d > 0 ) this._burnRate = ( this._burnRate || 1 ) + ( used / d - ( this._burnRate || 1 ) ) * Math.min( 1, d / 600 );
+		this.cond = Math.max( 0, this.cond - d * thr * E.wear );
 
 	}
 
@@ -149,8 +252,10 @@ export class AIRacer {
 
 		// ---- speed plan: the slowest corner ahead, braked to in time
 		const go = ctx.go && ! this.finished;
-		const vTop = def.topSpeed * MPH * Math.cbrt( this.power / this.stats.stockPower * this.stats.dragMul ) * ( 0.95 + 0.06 * this.skill ) * ( ctx.rubber || 1 );
-		let vWant = vTop;
+		const pm = this._endurance( dt, ctx, go );
+		const power = this.power * pm;
+		const vTop = def.topSpeed * MPH * Math.cbrt( power / this.stats.stockPower * this.stats.dragMul ) * ( 0.95 + 0.06 * this.skill ) * ( ctx.rubber || 1 );
+		let vWant = Math.min( vTop, this._pitV );
 		const brake = 3.5 + 2 * this.skill; // m/s^2 the AI is willing to brake at
 		const look = Math.max( 40, this.u * 3.5 );
 		for ( let d = 8; d < look; d += 8 ) {
@@ -178,11 +283,13 @@ export class AIRacer {
 		this.boostT = Math.max( 0, ( this.boostT || 0 ) - dt );
 		const boost = this.boostT > 0 ? 1 + this.stats.boostMul : 1;
 		let F = 0;
-		if ( go && this.throttle > 0 && ! this.airborne ) F = Math.min( this.T0 * boost * n, this.power * boost * n * n / Math.max( 0.5, u ) );
+		if ( go && this.throttle > 0 && ! this.airborne ) F = Math.min( this.T0 * boost * n * Math.min( 1, pm * 1.2 ), power * boost * n * n / Math.max( 0.5, u ) );
 		const drag = this.cd * u * u + this._base( u );
 		const brakeF = go && this.throttle < 0 ? this.T0 * 0.55 : 0;
 		let a = ( F - drag * ( this.airborne ? 0.05 : 1 ) - brakeF ) / this.m;
 		this.u = Math.max( 0, u + a * dt );
+		if ( this.pitT > 0 ) this.u = 0;
+		this._burn( dt, ctx, boost );
 		// ---- steering: pure pursuit of a point ahead on the line, in its lane
 		this.updateLane( ctx, dt );
 		const la = Math.max( 14, this.u * 1.1 + this.length * 2 );
@@ -190,7 +297,7 @@ export class AIRacer {
 		const tx = tp.x + tp.nx * this.lane, tz = tp.z + tp.nz * this.lane;
 		const want = Math.atan2( tx - this.pos.x, tz - this.pos.z );
 		const err = wrap( want - this.yaw );
-		const rMax = yawLimit( this.turn, this.u ) * ( go ? 1 : 0.2 );
+		const rMax = yawLimit( this.turn, this.u ) * ( go ? 1 : 0.2 ) * ( this.pitT > 0 ? 0.05 : 1 );
 		const rWant = Math.max( - rMax, Math.min( rMax, err * ( 1.6 + this.u * 0.04 ) ) );
 		this.yawRate += ( rWant - this.yawRate ) * Math.min( 1, dt * ( def.type === 'boat' ? 4 : 7 ) );
 		if ( this.airborne ) this.yawRate *= 0.98;
@@ -238,6 +345,15 @@ export class AIRacer {
 				}
 
 			}
+
+		}
+
+		// pulling over to the pit pontoon
+		if ( this.pitLane !== null ) {
+
+			this.laneTarget = this.pitLane;
+			this.lane += ( this.laneTarget - this.lane ) * Math.min( 1, dt * 1.6 );
+			return;
 
 		}
 

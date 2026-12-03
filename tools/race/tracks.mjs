@@ -65,7 +65,7 @@ for ( let j = 0; j < H; j ++ ) for ( let i = 0; i < W; i ++ ) {
 
 }
 
-const COL = { bay: [ 255, 60, 60 ], points: [ 255, 160, 0 ], west: [ 200, 0, 255 ], oval: [ 255, 255, 0 ], gp: [ 255, 255, 255 ], drag: [ 0, 0, 0 ], hairpins: [ 255, 120, 200 ], stacks: [ 0, 255, 120 ], eastcoast: [ 0, 200, 255 ], kite: [ 255, 230, 120 ], westdash: [ 140, 255, 0 ], eastdash: [ 255, 80, 0 ], northdash: [ 120, 120, 255 ] };
+const COL = { bay: [ 255, 60, 60 ], points: [ 255, 160, 0 ], west: [ 200, 0, 255 ], oval: [ 255, 255, 0 ], gp: [ 255, 255, 255 ], drag: [ 0, 0, 0 ], hairpins: [ 255, 120, 200 ], stacks: [ 0, 255, 120 ], eastcoast: [ 0, 200, 255 ], kite: [ 255, 230, 120 ], westdash: [ 140, 255, 0 ], eastdash: [ 255, 80, 0 ], northdash: [ 120, 120, 255 ], reef: [ 255, 0, 160 ], nwpass: [ 0, 255, 255 ], cape: [ 255, 140, 90 ], northloop: [ 180, 255, 180 ] };
 const plot = ( x, z, c, r = 0 ) => {
 
 	const i0 = Math.round( ( x - X0 ) / mpp ), j0 = Math.round( ( z - Z0 ) / mpp );

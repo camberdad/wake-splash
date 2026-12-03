@@ -88,6 +88,7 @@ export class CraftController {
 		this.moored = false;
 		this.hold = false; // engine runs, no drive (the start line)
 		this.boost = 0; // 0..1 nitrous
+		this.powerMul = 1; // the engine's share of its power (an endurance race: worn, or out of fuel)
 		this.turbo = 0; this.bovCount = 0; this.bovAmt = 0; // turbo boost 0..1, blow-off valve events
 		this.speed = 0; this.forwardSpeed = 0; this.thrust = 0;
 		this.wetFraction = 0; this.immersion = 1; this.airTime = 0; this.airborne = false;
@@ -617,9 +618,10 @@ export class CraftController {
 		// (the stats' power is at full boost: off boost a turbo engine makes its own)
 		const tb = st.turbo;
 		const turboK = tb && tb.lv > 0 ? ( 1 + ( tb.power - 1 ) * this.turbo ) / tb.power : 1;
-		const P = st.power * boost * turboK * Math.min( 1, n * n * 1.1 );
+		const pm = this.powerMul;
+		const P = st.power * boost * turboK * Math.min( 1, n * n * 1.1 ) * pm;
 		let thrust = 0;
-		if ( dir > 0 ) thrust = Math.min( this.T0 * trimLaunch * boost * n, P / Math.max( 0.5, u ) );
+		if ( dir > 0 ) thrust = Math.min( this.T0 * trimLaunch * boost * n * Math.min( 1, pm * 1.2 ), P / Math.max( 0.5, u ) );
 		else if ( dir < 0 ) thrust = - this.T0 * 0.55 * n; // reverse / the reverse bucket: brakes at speed
 		thrust *= bite;
 		this.thrust = thrust;

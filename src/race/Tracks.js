@@ -104,6 +104,34 @@ export const TRACKS = {
 		points: [ [ 651, - 687 ], [ 578, - 769 ], [ 465, - 843 ], [ 373, - 888 ], [ 261, - 937 ], [ 167, - 957 ], [ 50, - 961 ], [ - 40, - 965 ], [ - 153, - 960 ], [ - 241, - 940 ], [ - 329, - 912 ], [ - 434, - 862 ], [ - 537, - 800 ], [ - 621, - 742 ] ],
 	},
 
+	reef: {
+		name: 'Smugglers’ Reef',
+		blurb: 'A tight, twisting loop over the reefs off the south-west point. Shallow water, short straights and a hairpin at each end.',
+		loop: true, width: 24, spacing: 60, laps: 3, sea: 'Calm', time: 14.2, minDepth: 3,
+		points: [ [ - 420, 300 ], [ - 300, 330 ], [ - 230, 420 ], [ - 300, 500 ], [ - 200, 560 ], [ - 330, 620 ], [ - 470, 560 ], [ - 420, 470 ], [ - 520, 400 ] ],
+	},
+
+	nwpass: {
+		name: 'Northwest Passage',
+		blurb: 'Up the inside of the north-west corner under the cliffs, round the cape and back down the outside in the open swell.',
+		loop: true, width: 30, spacing: 100, laps: 2, sea: 'Breezy', time: 16.4, minDepth: 5,
+		points: [ [ - 660, - 210 ], [ - 720, - 420 ], [ - 700, - 600 ], [ - 600, - 760 ], [ - 470, - 870 ], [ - 560, - 960 ], [ - 760, - 860 ], [ - 880, - 620 ], [ - 860, - 380 ], [ - 780, - 200 ] ],
+	},
+
+	cape: {
+		name: 'Cape Breaker',
+		blurb: 'Round the island’s north-east cape and out where the ocean swell breaks on it: fast, rough and a long way from the harbour.',
+		loop: true, width: 34, spacing: 120, laps: 2, sea: 'Choppy', time: 12.2, minDepth: 4.5,
+		points: [ [ 640, - 250 ], [ 740, - 400 ], [ 770, - 580 ], [ 700, - 740 ], [ 560, - 860 ], [ 660, - 960 ], [ 860, - 820 ], [ 940, - 560 ], [ 900, - 330 ], [ 780, - 180 ] ],
+	},
+
+	northloop: {
+		name: 'North Shore Circuit',
+		blurb: 'Three kilometres of deep water under the north cliffs: a flat-out run along the shore and back down the outside in the long ocean swell.',
+		loop: true, width: 36, spacing: 130, laps: 2, sea: 'Choppy', time: 7.4, minDepth: 8,
+		points: [ [ - 440, - 900 ], [ - 200, - 945 ], [ 200, - 945 ], [ 440, - 900 ], [ 600, - 900 ], [ 700, - 950 ], [ 700, - 1010 ], [ 600, - 1045 ], [ 300, - 1050 ], [ - 300, - 1050 ], [ - 600, - 1045 ], [ - 700, - 1010 ], [ - 700, - 950 ], [ - 600, - 900 ] ],
+	},
+
 };
 
-export const TRACK_ORDER = [ 'bay', 'hairpins', 'points', 'stacks', 'west', 'eastcoast', 'oval', 'kite', 'gp', 'westdash', 'eastdash', 'northdash', 'drag' ];
+export const TRACK_ORDER = [ 'bay', 'hairpins', 'points', 'reef', 'stacks', 'west', 'nwpass', 'eastcoast', 'cape', 'northloop', 'oval', 'kite', 'gp', 'westdash', 'eastdash', 'northdash', 'drag' ];

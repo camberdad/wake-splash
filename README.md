@@ -36,15 +36,28 @@ pushing water: stay on the throttle through a turn.
 
 ## The game
 
-- **Career:** 45 events in six classes (Rec Ski, Pro Ski, Sport Boat, Offshore, Unlimited, Classic). Pay the
-  entry, race, take home the prize. Finishing well earns reputation, which unlocks the harder events and moves
-  you up the ranks: Rookie, Amateur, Club Racer, Semi-Pro, Pro, Elite, Champion, Legend. Pass between every
-  pair of buoys (red to your left, yellow to your right): a missed gate costs three seconds.
+- **Career** (`src/race/Career.js`, `Events.js`): 125 races in six classes (Rec Ski, Pro Ski, Sport Boat,
+  Offshore, Unlimited, Classic), spread over eight regions on a map of the island: Harbour Bay, East Point,
+  the South Coast, the West Cliffs, the East Coast, Blue Water, the North Shore and the Island itself. Entry
+  is free: race and take home the prize. Finishing well earns reputation, which opens the far regions and the
+  harder events and moves you up the ranks: Rookie, Amateur, Club Racer, Semi-Pro, Pro, Elite, Champion,
+  Legend. Pass between every pair of buoys (red to your left, yellow to your right): a missed gate costs three
+  seconds.
+- **Championships:** ten seasons of three to five rounds against the same named field, points every round
+  (25-18-15-12-10-8-6-4-2-1), a purse, reputation and a trophy for the top three.
+- **Endurance:** 24 long races with fuel and engine wear. Burn depends on throttle (nitrous drinks it), the
+  engine loses power as it wears, and a tank holds just enough to finish with the planned number of stops.
+  Stop at the yellow pit pontoon (within 14 m, under 9 mph) to refuel and repair; gates missed lining up for
+  the pit lane are not penalised. The AI plan their own stops.
+- **Sponsors:** seven contracts, one at a time: a signing fee, bonuses for their goals every race (wins,
+  podiums, clean races, endurance finishes, lap records) and a bigger bonus for hitting their target before
+  the contract runs out. Some only back jet skis, or only boats.
 - **Race formats:** circuit races, point-to-point sprints, drag races, time trials against gold / silver /
   bronze times, elimination (last place out every lap) and one-on-one duels against a named rival. Many
   events run a course in reverse, in a different sea state or at a different time of day.
-- **Courses** (`src/race/Tracks.js`): 13 layouts round the island, from the tight Harbour Hairpins to the
-  4.8 km Island Grand Prix, three open-water sprints and the Harbour Drag Strip.
+- **Courses** (`src/race/Tracks.js`): 17 layouts round the island, from the tight Harbour Hairpins and
+  Smugglers' Reef to the Northwest Passage, Cape Breaker, the North Shore Circuit, the 4.8 km Island Grand
+  Prix, three open-water sprints and the Harbour Drag Strip.
 - **Dealership:** 11 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane. Preview any craft in the
   water and take it for a free test ride before you buy.
 - **Garage:** six upgrade lines per craft (engine, turbo, propulsion, hull & handling, steering, nitrous), and a
@@ -89,6 +102,7 @@ parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footpri
 | How tightly each craft turns (shared by the player, the AI and the time-trial targets) | `src/race/Turning.js` |
 | Craft models, riders, livery shader | `src/race/craft/` |
 | Vehicles, upgrades, career events | `src/race/Vehicles.js`, `Upgrades.js`, `Events.js` |
+| Regions, championships, sponsors | `src/race/Career.js` |
 | Courses, buoys, AI | `src/race/Course.js`, `CourseView.js`, `Tracks.js`, `AIRacer.js` |
 | Race flow, camera, HUD, menus, audio, save | `src/race/RaceGame.js`, `RaceCamera.js`, `RaceHUD.js`, `RaceMenu.js`, `RaceAudio.js`, `RaceState.js` |
 | Engine voices (granular recordings + synth layers, turbo, blow-off) | `src/race/EngineSound.js`; the loops are rebuilt by `tools/audio/build-engine.mjs` |
@@ -96,7 +110,8 @@ parametric lines (`CraftLines.js`) that also give its buoyancy, its wake footpri
 | The world (ocean, sky, island, wake, spray, post) | everything else, from Water Wars |
 
 Tests (no GPU): `npm test` builds every craft, runs flat-water trials of each one's physics (top speed, 0–30
-and 0–60, cornering g) and checks every course's water depth. `tools/race/tracks.mjs out.png` draws the
+and 0–60, cornering g), checks every course's water depth, plays saved seasons and sponsor contracts, and
+runs the AI through endurance races to check their fuel and pit stops. `tools/race/tracks.mjs out.png` draws the
 courses on the island's depth map. `?lab` in the URL lines every craft up off the pier for inspection.
 
 ## Deploying to wakesplash.camberdad.com

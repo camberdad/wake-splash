@@ -44,6 +44,12 @@ export class RaceHUD {
 				<div class="ws-pen" hidden><span class="ws-k">PEN</span><b class="ws-penv">+0s</b></div>
 				<div class="ws-tt" hidden><span class="ws-k">GOLD</span><b class="ws-ttv">--</b></div>
 			</div>` );
+		// ---- endurance: fuel, the engine's condition, when to pit
+		this.fuelEl = h( 'div', 'ws-fuel ws-glass', `
+			<div class="ws-fuel-row"><span class="ws-k">FUEL</span><div class="ws-fuel-bar"><i></i><em></em></div><b class="ws-fuel-l">--</b></div>
+			<div class="ws-fuel-row"><span class="ws-k">ENGINE</span><div class="ws-fuel-bar eng"><i></i></div><b class="ws-fuel-c">100%</b></div>
+			<div class="ws-fuel-msg"></div>` );
+		this.fuelEl.hidden = true;
 		this.board = h( 'div', 'ws-board' );
 		// ---- the next gate
 		this.gateEl = h( 'div', 'ws-gate', `<svg viewBox="-20 -20 40 40" class="ws-arrow"><path d="M0,-16 L11,8 L0,3 L-11,8 Z"/></svg><div class="ws-gate-txt"><b class="ws-gate-d">0</b><span class="ws-gate-n">GATE 1/1</span></div>` );
@@ -57,7 +63,7 @@ export class RaceHUD {
 		this.mapEl.width = 220; this.mapEl.height = 220;
 		// ---- hints
 		this.keysEl = h( 'div', 'ws-keys ws-glass', `<span><kbd>W</kbd><kbd>S</kbd> throttle / brake</span><span><kbd>A</kbd><kbd>D</kbd> steer</span><span><kbd>Shift</kbd> nitrous</span><span><kbd>Q</kbd><kbd>E</kbd> trim</span><span><kbd>C</kbd> camera</span><span><kbd>B</kbd> look back</span><span><kbd>R</kbd> reset</span><span><kbd>Esc</kbd> pause</span>` );
-		root.append( this.posEl, this.board, this.gateEl, this.flashEl, this.warnEl, this.gauge, this.mapEl, this.keysEl );
+		root.append( this.posEl, this.fuelEl, this.board, this.gateEl, this.flashEl, this.warnEl, this.gauge, this.mapEl, this.keysEl );
 		this.needle = this.gauge.querySelector( '.ws-needle' );
 		this.spdEl = this.gauge.querySelector( '.ws-spd' );
 		this.unitEl = this.gauge.querySelector( '.ws-unit' );
@@ -239,16 +245,20 @@ export class RaceHUD {
 		pen.querySelector( '.ws-penv' ).textContent = `+${ p.penalty }s`;
 		// the standings sit under the timing panel, which grows a row for a penalty or a
 		// gold split; a time trial has no standings (it is you alone)
-		const lay = `${ trial }${ pen.hidden }`;
+		const lay = `${ trial }${ pen.hidden }${ !! race.endurance }`;
 		if ( lay !== this._lay ) {
 
 			this._lay = lay;
 			this.board.hidden = trial;
-			this.board.style.top = `${ Math.max( 200, this.posEl.offsetTop + this.posEl.offsetHeight + 12 ) }px`;
+			this.fuelEl.hidden = ! race.endurance;
+			const below = this.posEl.offsetTop + this.posEl.offsetHeight + 12;
+			this.fuelEl.style.top = `${ below }px`;
+			this.board.style.top = `${ Math.max( 200, below + ( race.endurance ? this.fuelEl.offsetHeight + 10 : 0 ) ) }px`;
 
 		}
 		// standings (gaps from the leader by progress / pace)
 		if ( race.order ) this._standings( race );
+		this._fuel( race );
 		// the next gate: the arrow points at it relative to the camera's heading
 		const G = path.gates;
 		const gate = G[ p.nextGate % G.length ];
@@ -265,6 +275,52 @@ export class RaceHUD {
 		this.gateEl.querySelector( '.ws-gate-n' ).textContent = gi === 0 ? ( p.gateLap >= race.laps - 1 ? 'FINISH' : 'LAP LINE' ) : `GATE ${ gi }/${ G.length - 1 }`;
 		this.gateEl.classList.toggle( 'hidden', p.finished || race.phase === 'intro' );
 		this._map( race );
+
+	}
+
+	// the fuel gauge: what's left (in laps at full throttle), the engine, and the call from the pit wall
+	_fuel( race ) {
+
+		const E = race.endurance, p = this.game.player;
+		if ( ! E || p.fuel === null ) return;
+		const f = p.fuel / E.tank;
+		const bar = this.fuelEl.querySelector( '.ws-fuel-bar i' );
+		bar.style.width = `${ ( f * 100 ).toFixed( 1 ) }%`;
+		bar.className = f < 0.15 ? 'low' : f < 0.3 ? 'mid' : '';
+		// the mark: the fuel it takes to the end of the race, if it's in this tank
+		const left = Math.max( 0, race.laps * E.L - p.progress );
+		const mark = this.fuelEl.querySelector( '.ws-fuel-bar em' );
+		mark.style.left = `${ Math.min( 100, left / E.tank * 100 ).toFixed( 1 ) }%`;
+		mark.hidden = left > E.tank;
+		this.fuelEl.querySelector( '.ws-fuel-l' ).textContent = `${ ( p.fuel / E.L ).toFixed( 1 ) } lap${ Math.abs( p.fuel / E.L - 1 ) < 0.05 ? '' : 's' }`;
+		const eng = this.fuelEl.querySelector( '.eng i' );
+		eng.style.width = `${ ( p.cond * 100 ).toFixed( 1 ) }%`;
+		eng.className = p.cond < 0.5 ? 'low' : p.cond < 0.75 ? 'mid' : '';
+		this.fuelEl.querySelector( '.ws-fuel-c' ).textContent = `${ Math.round( p.cond * 100 ) }%`;
+		// the call: in the pit, out of fuel, box this lap, or how far you can go
+		const dPit = ( ( ( E.pit.s - p.s ) % E.L ) + E.L ) % E.L;
+		let msg = '', cls = '';
+		if ( p.finished ) msg = p.pits ? `${ p.pits } stop${ p.pits > 1 ? 's' : '' }` : 'No stops';
+		else if ( p.inPit ) {
+
+			msg = p.fuel >= E.tank && p.cond >= 1 ? 'FULL · GO!' : `FILLING ${ Math.round( f * 100 ) }%`;
+			cls = 'go';
+
+		} else if ( p.fuel <= 0 ) {
+
+			msg = 'OUT OF FUEL · PIT!';
+			cls = 'hot';
+
+		} else if ( left > p.fuel && p.fuel < dPit + E.L ) {
+
+			msg = `BOX THIS LAP · pit ${ Math.round( dPit ) } m`;
+			cls = 'hot';
+
+		} else if ( left > p.fuel ) msg = `Pit ahead in ${ Math.round( dPit ) } m (${ E.pit.side > 0 ? 'left' : 'right' })`;
+		else msg = 'Enough to the flag';
+		const m = this.fuelEl.querySelector( '.ws-fuel-msg' );
+		m.textContent = msg;
+		m.className = 'ws-fuel-msg ' + cls;
 
 	}
 
@@ -291,6 +347,7 @@ export class RaceHUD {
 			el.querySelector( '.ws-rname' ).textContent = r.isPlayer ? ( r.name || 'You' ) : r.name;
 			let gap = '';
 			if ( r.eliminated ) gap = 'OUT';
+			else if ( ( r.pitT > 0 || r.inPit ) && ! r.finished ) gap = 'PIT';
 			else if ( i > 0 ) {
 
 				if ( r.finished && lead.finished ) gap = `+${ ( r.finishTime + ( r.penalty || 0 ) - lead.finishTime - ( lead.penalty || 0 ) ).toFixed( 1 ) }`;
@@ -426,6 +483,19 @@ export class RaceHUD {
 			ctx.beginPath();
 			ctx.arc( g.x, g.z, ( next ? 5.5 : then ? 4 : 2.4 ) / scale, 0, Math.PI * 2 );
 			ctx.fill();
+
+		}
+
+		// the pit pontoon
+		if ( race.endurance ) {
+
+			const P = race.endurance.pit;
+			ctx.fillStyle = '#ffc21a';
+			ctx.strokeStyle = '#16181b';
+			ctx.lineWidth = 1.5 / scale;
+			const r = 6 / scale;
+			ctx.fillRect( P.x - r, P.z - r, r * 2, r * 2 );
+			ctx.strokeRect( P.x - r, P.z - r, r * 2, r * 2 );
 
 		}
 
