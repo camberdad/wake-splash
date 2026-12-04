@@ -30,6 +30,7 @@ export class WaterSurface {
 		this.foamTexture = foamTexture;
 		this.shore = null; // ShoreWaves (optional)
 		this.wake = null; // WakeSim (optional)
+		this.trails = null; // TrailWakes: the other craft's wakes (optional)
 		this.terrain = null; // TerrainGPU (optional)
 		this.detail = null; // SeaDetail: gusts, slicks, windrows (optional)
 		this.shoreSim = null; // ShoreSim (optional)
@@ -108,7 +109,7 @@ fn waterSurfaceCascadeAttenuation( c: i32, depth: f32 ) -> f32 {
 
 		const fft = this.fft;
 		const C = fft.cascades;
-		const T = !! this.terrain, SH = !! this.shore, WK = !! this.wake, DT = !! this.detail;
+		const T = !! this.terrain, SH = !! this.shore, WK = !! this.wake, DT = !! this.detail, TW = !! this.trails;
 		const SF = this.surfFoam;
 		const SIM = !! this.shoreSim;
 		const cd = this.cdlod.module.name;
@@ -311,6 +312,13 @@ ${ WK ? /* wgsl */`
 		foamSum += w.foam;
 		aeration += w.aeration;
 	}` : '' }
+${ TW ? /* wgsl */`
+	{
+		let tw = trailWakeFragment( lagXZ );
+		slopes += tw.slopes;
+		foamSum += tw.foam;
+		aeration += tw.aeration;
+	}` : '' }
 
 	// base normal: large shoreline waves (per-vertex, can overhang) perturbed by FFT detail
 	var normal: vec3f;
@@ -386,7 +394,7 @@ ${ SF ? /* wgsl */`
 		return new ShaderModule( {
 			name: 'waterSurface',
 			deps: [ commonModule, fft.module, this.cdlod.module, this.attenuationModule, T && this.terrain.module, SH && this.shore.module,
-				WK && this.wake.module, DT && this.detail.module, SF && SF.module ],
+				WK && this.wake.module, TW && this.trails.module, DT && this.detail.module, SF && SF.module ],
 			uniforms: this.params,
 			uniformName: 'waterSurface',
 			bindings: { waterFoamTex: { texture: this.foamTexture } },

@@ -61,6 +61,7 @@ import { RaceState } from './race/RaceState.js';
 import { CraftRig } from './race/CraftRig.js';
 import { CraftController } from './race/CraftController.js';
 import { buildCraftAsset } from './race/craft/CraftFactory.js';
+import { TrailWakes } from './ocean/TrailWakes.js';
 import { createCraftMaterial, createCraftGlass } from './race/craft/CraftMaterial.js';
 import { VEHICLES } from './race/Vehicles.js';
 import { craftStats } from './race/Upgrades.js';
@@ -354,6 +355,9 @@ fn terrainWetness( xz: vec2f, h: f32 ) -> vec2f {
 		// interactive wake around the boat (Kelvin pattern, bow/stern waves, prop wash foam)
 		this.wake = new WakeSim( renderer, { terrainGPU: this.terrainGPU, boat: this.boatCtl, colliders: this.colliders } );
 		this.surface.wake = this.wake;
+		// the other craft's wakes (AI and online racers): trails into the water shader
+		this.trails = new TrailWakes();
+		this.surface.trails = this.trails;
 		this.player = new Player( { camera, input: this.input, terrain: this.terrainData, colliders: this.colliders, query: this.query, boat: this.boatCtl, reef: this.reef } );
 		// birds, beach crabs, sanderlings (after spray / query / boat, which they use)
 		this.wildlife = new Wildlife( {

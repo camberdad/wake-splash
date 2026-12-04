@@ -139,9 +139,6 @@ for ( const id of ids ) {
 	const ok = tt.v > stock.v + 3 && tt.boost > 0.9 && tt.boostAt1s < 0.75 && tt.bov === 1 && tt.after < 0.1 && stock.bov === 0;
 	console.log( `${ ok ? 'ok  ' : 'FAIL' } bass turbo: top ${ stock.v.toFixed( 1 ) } -> ${ tt.v.toFixed( 1 ) } mph (est ${ craftStats( 'bass', { ...defaultUpgrades(), turbo: 3 } ).topMph.toFixed( 1 ) }), boost ${ tt.boostAt1s.toFixed( 2 ) } at 1 s -> ${ tt.boost.toFixed( 2 ) }, blow-off on lift ${ tt.bov }, boost after ${ tt.after.toFixed( 2 ) }` );
 	if ( ! ok ) process.exitCode = 1;
-	const tl = craftStats( 'thunder', { ...defaultUpgrades(), turbo: 3 } ).turbo.lv;
-	console.log( `${ tl === 0 ? 'ok  ' : 'FAIL' } a turbine takes no turbo` );
-	if ( tl !== 0 ) process.exitCode = 1;
 
 }
 

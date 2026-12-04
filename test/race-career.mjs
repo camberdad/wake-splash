@@ -66,7 +66,7 @@ for ( const e of endu ) {
 
 // the AI round an endurance race: it pits the stops, and finishes
 const any = new Proxy( function () {}, { get: ( t, k ) => k === Symbol.toPrimitive ? () => 0 : any, set: () => true, apply: () => any } );
-for ( const [ eid, vid ] of [ [ 'rec-end', 'sprite' ], [ 'unl-oval-end', 'thunder' ] ] ) {
+for ( const [ eid, vid ] of [ [ 'rec-end', 'sprite' ], [ 'unl-oval-end', 'supercat' ] ] ) {
 
 	const ev = EVENTS.find( ( e ) => e.id === eid );
 	const path = new CoursePath( TRACKS[ ev.track ], td );
@@ -118,7 +118,7 @@ for ( const d of DOCKS ) {
 }
 
 ok( VEHICLE_ORDER.every( ( id ) => VEHICLES[ id ].cargo >= 1 && VEHICLES[ id ].tough > 0 ), 'every craft has cargo slots and a toughness' );
-ok( VEHICLE_ORDER.length === 15 && Object.values( CLASS_FIELD ).flat().every( ( v ) => VEHICLES[ v ] ), '15 craft; every AI field craft exists' );
+ok( VEHICLE_ORDER.length === 20 && VEHICLE_ORDER.every( ( v ) => VEHICLES[ v ] ) && Object.values( CLASS_FIELD ).flat().every( ( v ) => VEHICLES[ v ] ), '20 craft; every AI field craft exists' );
 
 // sponsor zones: mostly water, round their region
 for ( const sp of SPONSORS ) {

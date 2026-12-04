@@ -7,7 +7,10 @@ import { SPRAY } from '../fx/Spray.js';
 //
 //   continuous   what a planing hull throws all the time, light and steady:
 //                  rooster tail  the jet pump / surface prop throwing a plume up and astern
-//                  chine sheets  the spray rails peeling thin sheets of water off to the sides
+//                  chine sheets  the spray rails peeling thin sheets of water off to the sides: emitted along
+//                                a stretch of the chine, so they come off as a wide soft curtain
+//                  carve spray   in a hard turn the outside chine digs in and throws a wall of water and
+//                                streaking drops outward, by the lateral g (speed x yaw rate)
 //   impact       short, heavy bursts driven by how hard the hull meets the water:
 //                  wave impact   the bow burying into an oncoming crest (the hull's immersion rising fast)
 //                  landing       a hull coming down from a jump (its vertical speed at touchdown)
@@ -24,6 +27,9 @@ const OPT_M = { spread: 0.5, jitter: 0.4, life: 2.0, sizeJitter: 0.6 };
 const OPT_S = { spread: 0.6, jitter: 0.1, life: 0.8, sizeJitter: 0.5 };
 const OPT_I = { spread: 1.1, jitter: 0.5, life: 1.4, sizeJitter: 0.7 };
 const OPT_D = { spread: 1.4, jitter: 0.7, life: 1.6, sizeJitter: 0.8 };
+const OPT_C = { spread: 0.7, jitter: 0.12, life: 1.1, sizeJitter: 0.6, to: null };
+const OPT_CS = { spread: 0.5, jitter: 0.08, life: 0.9, sizeJitter: 0.5, to: null };
+const _t = new Vector3();
 const CAP = 700; // particles a frame, all craft
 
 export class CraftFX {
@@ -58,7 +64,8 @@ export class CraftFX {
 	}
 
 	// c: { pos (craft origin, world), quat, vel, speed (m/s fwd), def, anchors, airborne, throttle, dist (to the
-	// camera), lines, landing (0..1: touchdown speed), impact (0..1: the bow burying into a wave) }
+	// camera), lines, landing (0..1: touchdown speed), impact (0..1: the bow burying into a wave), yawRate (rad/s,
+	// + turning to port) }
 	craft( c ) {
 
 		if ( ! this.spray || this.budget <= 0 ) return;
@@ -74,12 +81,14 @@ export class CraftFX {
 		const dt = this.dt;
 		const far = c.dist > 140 ? 0.3 : c.dist > 60 ? 0.65 : 1;
 		const def = c.def;
-		const hydro = def.build === 'hydro';
+		// a surface drive / flatty throws a tall plume (def.rooster 'big')
+		const hydro = def.build === 'hydro' || def.rooster === 'big';
 		const jet = def.propulsion === 'jet';
 		// ---- rooster tail: only while the drive is in the water and pushing
 		if ( ! c.airborne && u > 4 ) {
 
-			const thr = Math.max( 0.25, c.throttle );
+			// the plume stands up with the throttle (the drive's thrust) and leans back with the speed
+			const thr = 0.2 + 0.8 * Math.pow( Math.max( 0, Math.min( 1, c.throttle ) ), 0.7 );
 			const roots = c.anchors.roosters || [ c.anchors.rooster ];
 			for ( const r of roots ) {
 
@@ -90,8 +99,29 @@ export class CraftFX {
 				const n = ( hydro ? 140 : jet ? 30 : 18 ) * far * thr * Math.min( 1, u / 15 ) * dt * 60;
 				this._emit( _p, _v, n, hydro ? 0.07 : 0.035, SPRAY.SPRAY, OPT_R );
 				if ( far > 0.6 && ( hydro || u > 12 ) ) this._emit( _p, _v.multiplyScalar( 0.8 ), n * 0.4, hydro ? 0.1 : 0.05, SPRAY.MIST, OPT_M );
+				// the drops flung highest out of the plume, streaking (near craft, hard on the throttle)
+				if ( far === 1 && thr > 0.7 ) this._emit( _p, _v.set( 0, up * thr * 1.25, 0 ).add( c.vel ).addScaledVector( fwd, - u * back * 1.2 ), n * 0.3, 0.004, SPRAY.DROPLET, OPT_R );
 
 			}
+
+		}
+
+		// ---- carve spray: the outside chine in a hard turn (the hull skids out over it and throws a wall of
+		// water and long streaking drops outward and up)
+		const g = Math.abs( c.yawRate || 0 ) * u / 9.81;
+		if ( ! c.airborne && u > 6 && g > 0.35 && far > 0.3 ) {
+
+			const out = ( c.yawRate > 0 ) ? - 1 : 1; // turning to port (+x) throws to starboard
+			const k = Math.min( 1, ( g - 0.35 ) / 1.2 );
+			const za = c.lines ? c.lines.zAt( 0.5 ) : 0.3, zb = c.lines ? c.lines.zAt( 0.18 ) : - 0.6;
+			const ha = c.lines ? c.lines.halfBeamAt( za ) + 0.06 : 0.5, hbb = c.lines ? c.lines.halfBeamAt( zb ) + 0.06 : 0.5;
+			_p.set( out * ha, 0.06, za ).applyQuaternion( c.quat ).add( c.pos );
+			_t.set( out * hbb, 0.04, zb ).applyQuaternion( c.quat ).add( c.pos );
+			_v.copy( c.vel ).multiplyScalar( 0.45 ).addScaledVector( side, out * ( 2.5 + u * 0.22 * k ) ).add( _u.set( 0, 1.5 + u * 0.12 * k, 0 ) );
+			OPT_C.to = _t;
+			this._emit( _p, _v, ( 20 + u * 1.2 ) * k * size * far * dt * 60, 0.045 * size, SPRAY.SHEET, OPT_C );
+			this._emit( _p, _v.multiplyScalar( 1.15 ), ( 14 + u * 0.8 ) * k * size * far * dt * 60, 0.005, SPRAY.DROPLET, OPT_C );
+			if ( k > 0.4 && far === 1 ) this._emit( _t, _v.multiplyScalar( 0.6 ), 18 * k * size * dt * 60, 0.07 * size, SPRAY.MIST, OPT_M );
 
 		}
 
@@ -99,12 +129,14 @@ export class CraftFX {
 		// frame to frame; only the near craft)
 		if ( ! c.airborne && u > 7 && far > 0.6 ) {
 
-			const z = c.lines ? c.lines.zAt( jet ? 0.45 : 0.4 ) : 0;
+			const z = c.lines ? c.lines.zAt( jet ? 0.45 : 0.4 ) : 0, z2 = c.lines ? c.lines.zAt( jet ? 0.3 : 0.22 ) : - 0.5;
 			const sgn = Math.floor( this.t * 60 ) % 2 ? 1 : - 1;
-			const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.05 : 0.5;
+			const hb = c.lines ? c.lines.halfBeamAt( z ) + 0.05 : 0.5, hb2 = c.lines ? c.lines.halfBeamAt( z2 ) + 0.05 : 0.5;
 			_p.set( sgn * hb, 0.05, z ).applyQuaternion( c.quat ).add( c.pos );
+			_t.set( sgn * hb2, 0.03, z2 ).applyQuaternion( c.quat ).add( c.pos );
 			_v.copy( c.vel ).multiplyScalar( 0.55 ).addScaledVector( side, sgn * ( 1.5 + u * 0.12 ) ).add( _u.set( 0, 0.8 + u * 0.05, 0 ) );
-			this._emit( _p, _v, ( 8 + u * 0.5 ) * size * dt * 60, 0.025, SPRAY.SHEET, OPT_S );
+			OPT_CS.to = _t;
+			this._emit( _p, _v, ( 8 + u * 0.5 ) * size * dt * 60, 0.03, SPRAY.SHEET, OPT_CS );
 
 		}
 
@@ -141,6 +173,8 @@ export class CraftFX {
 			_p.set( sgn * hb, 0.1, z ).applyQuaternion( c.quat ).add( c.pos );
 			_v.copy( c.vel ).multiplyScalar( 0.6 ).addScaledVector( side, sgn * ( 2 + 4 * s ) ).add( _u.set( 0, 2.5 + 5 * s, 0 ) );
 			this._emit( _p, _v, 45 * s * size, 0.045 * size, SPRAY.SPRAY, OPT_I );
+			// clear drops flung out ahead of the white water, streaking as they go
+			this._emit( _p, _u.copy( _v ).multiplyScalar( 1.25 ), 30 * s * size, 0.005, SPRAY.DROPLET, OPT_D );
 
 		}
 

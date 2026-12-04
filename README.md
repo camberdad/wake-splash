@@ -67,11 +67,16 @@ pushing water: stay on the throttle through a turn.
 - **Courses** (`src/race/Tracks.js`): 17 layouts round the island, from the tight Harbour Hairpins and
   Smugglers' Reef to the Northwest Passage, Cape Breaker, the North Shore Circuit, the 4.8 km Island Grand
   Prix, three open-water sprints and the Harbour Drag Strip.
-- **Dealership:** 15 craft, from a $9,500 rec ski to a $1.65M turbine hydroplane, each with a toughness
+- **Dealership:** 20 craft, from a $9,500 rec ski to a $2.35M offshore super cat, each with a toughness
   (how much a knock hurts fragile cargo) and cargo slots. Preview any craft in the
   water and take it for a free test ride before you buy.
 - **Garage:** six upgrade lines per craft (engine, turbo, propulsion, hull & handling, steering, nitrous), and a
-  paint shop (four colours, six graphics styles, gloss / metal flake / satin, your race number).
+  paint shop (four colours, eight graphics styles including offshore pinstripes and shards, gloss / metal flake /
+  satin, your race number).
+- **Wakes and spray:** your craft drives the full wave simulation; every other craft (the AI, online racers)
+  leaves a Kelvin wake and a foam trail in the water shader (`src/ocean/TrailWakes.js`). Hulls throw chine
+  sheets, carve spray off the outside chine in hard turns, rooster tails that stand up with the throttle, and
+  streaking drops when they slam into a wave or land (`src/race/CraftFX.js`).
 - **Online races** (`src/race/Net.js`, `worker/src/room.js`): race up to seven other players. A quick race
   joins an open room of your craft's class (or opens one), a private room is joined by its five-letter code,
   and open rooms are listed to join. The host picks the course, laps and direction and starts once everyone
@@ -108,10 +113,15 @@ pushing water: stay on the throttle through a turn.
 | Halyard Interceptor 9 RIB | Sport Boat | 2 x 300 hp outboards | 72 mph | outboards |
 | Bluefin 34 CC | Sport Boat | 3 x 350 hp outboards | 70 mph | outboards |
 | WaveCutter 38 (from Water Wars) | Sport Boat | 760 hp sterndrive | 82 mph | V8 |
+| Lombardi Mistral 43 Dayboat | Sport Boat | 2 x 600 hp outboards | 64 mph | outboards |
 | Cigarra Apex 39 Offshore | Offshore | 2 x 1,100 hp sterndrives | 108 mph | V8s |
+| Hot Rod Marine Red Devil 20 Flatty | Offshore | 900 hp blown big-block, surface prop | 116 mph | V8 |
+| Southern Jet Goldline Jet Sprint | Offshore | 1,100 hp twin-turbo V8, jet | 102 mph | V8 |
 | Velo Blade F1 Tunnel | Offshore | 425 hp race outboard | 124 mph | race outboard |
+| Bluefin Bluewater 46 HT | Offshore | 5 x 450 hp outboards | 88 mph | outboards |
 | Marauder Twin Fang 42 Cat | Offshore | 2 x 1,350 hp surface drives | 138 mph | V8s |
-| Hydrodyne Thunderbolt U-1 | Unlimited | 3,000 hp turbine | 168 mph | gas turbine (no turbo option) |
+| Tempesta Vortex 40 Six | Unlimited | 6 x 400 hp outboards | 136 mph | outboards |
+| Marauder Stiletto 52 Super Cat | Unlimited | 2 x 1,700 hp surface drives | 176 mph | V8s |
 | Old Faithful (Water Wars' lobster boat) | Classic | 480 hp diesel | 34 mph | diesel |
 | Sportfisher 44 (from Water Wars) | Classic | 1,800 hp diesels | 46 mph | diesels |
 | Lombardi Aurelia 28 Runabout | Classic | 860 hp twin V8 inboards | 52 mph | V8s |
@@ -123,6 +133,11 @@ T-top and triple outboards, an F1 tunnel boat with a safety cell, and a varnishe
 the reference renderings supplied for it (planked deck, burl topsides, chrome, red and cream leather). Every
 boat now carries navigation lights (`Fittings.js`), darkens at the waterline where its hull is wet, and wears
 your sponsor's colours.
+The v1.8 boats (`SuperBoats.js`) took the Thunderbolt hydroplane's place (a save that owned it gets the super
+cat, paint and parts kept): a six-outboard stepped V-bottom with a wrap-round screen, a canopy super cat with its
+cockpit sunk into the deck, a five-outboard hardtop centre console with foam deck pads and underwater lights, a
+T-top dayboat in matt olive, a blown flat-bottom drag boat with chrome zoomies, and a jet sprint boat in a gold
+roll cage.
 
 ## How it works
 

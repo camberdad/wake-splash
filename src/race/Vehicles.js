@@ -12,7 +12,7 @@
 // dragTrim: scales the calibrated drag for a hull that runs faster / slower than the calibration predicts.
 //
 // Visuals: build = the procedural builder (pwc, standup, bass, offshore, cat, hydro; MoreBoats.js: rib,
-// console, tunnel, runabout) or model = one of
+// console, tunnel, runabout; SuperBoats.js: sixpack, supercat, hardtop, dayboat, flatty, sprint) or model = one of
 // Water Wars' boats (public/models/boats, fitted as in its BoatCatalog); hull = CraftLines parameters.
 //
 // cargo: how many parcel slots the craft has for the delivery side jobs (Deliveries.js: bigger loads pay
@@ -24,8 +24,8 @@ export const CLASSES = {
 	'pwc-rec': { name: 'Rec Ski', short: 'REC', color: '#5fd3ff', blurb: 'Recreational jet skis: the entry class.' },
 	'pwc-pro': { name: 'Pro Ski', short: 'PRO', color: '#ff7a3d', blurb: 'Supercharged performance skis and stand-ups.' },
 	sport: { name: 'Sport Boat', short: 'SPORT', color: '#9cff6b', blurb: 'Bass boats and bowriders with big outboards.' },
-	offshore: { name: 'Offshore', short: 'OFFSHORE', color: '#ffd23f', blurb: 'Offshore V-bottoms and catamarans: 100+ mph.' },
-	unlimited: { name: 'Unlimited', short: 'UNLTD', color: '#ff3df0', blurb: 'Turbine hydroplanes. Nothing on water is faster.' },
+	offshore: { name: 'Offshore', short: 'OFFSHORE', color: '#ffd23f', blurb: 'Offshore V-bottoms, cats, flatties and jet sprinters: around 100 mph.' },
+	unlimited: { name: 'Unlimited', short: 'UNLTD', color: '#ff3df0', blurb: 'Six-engine V-bottoms and super cats. Nothing on water is faster.' },
 	classic: { name: 'Classic', short: 'CLASSIC', color: '#d8c7a0', blurb: 'Work boats and cruisers: the old harbour derby.' },
 };
 
@@ -101,14 +101,56 @@ export const VEHICLES = {
 		sound: { kind: 'v8', pitch: 0.75, cyl: 8 }, cargo: 2, tough: 1.1, crew: 2,
 	},
 
-	// ---------------------------------------------------------------- unlimited
-	thunder: {
-		name: 'Thunderbolt U-1', maker: 'Hydrodyne', class: 'unlimited', type: 'boat', build: 'hydro', price: 1650000,
-		blurb: 'An unlimited hydroplane: a turbine from a helicopter, three points of contact and a rooster tail you can see from shore.',
-		mass: 3100, hp: 3000, topSpeed: 168, launch: 0.6, propulsion: 'surface', steer: 0.22, grip: 0.8, lean: 4, stability: 1.6, turn: { g: 2.1, r: 0.65 },
-		hull: { L: 9.2, B: 4.3, tMax: 0.62, transomFrac: 0.62, bowPow: 1.3, bowRound: 1.05, sheerY0: 0.55, sheerYm: 0.6, sheerY1: 0.75, keelY: - 0.2, rocker0: 0.3, stemY: 0.45, deadrise0: 4, deadrise1: 12, chineFrac0: 0.95, chineFrac1: 0.9, tunnel: 1.45, flare: 1.0, strakes: 0 },
-		livery: { a: 0xf2f2f2, b: 0x0050d0, c: 0xff3010, d: 0x111111, style: 2, gloss: 1 },
-		sound: { kind: 'turbine', pitch: 1.0 }, cargo: 1, tough: 0.7, crew: 1,
+	// ---------------------------------------------------------------- unlimited (v1.8: in place of the Thunderbolt hydroplane)
+	sixpack: {
+		name: 'Vortex 40 Six', maker: 'Tempesta', class: 'unlimited', type: 'boat', build: 'sixpack', price: 1350000,
+		blurb: 'A 40 ft stepped deep-V on six 400 hp outboards: a wrap-round tinted screen over seats for four, and 2,400 hp at your thumb.',
+		mass: 7400, hp: 2400, topSpeed: 136, launch: 0.5, propulsion: 'outboard', steer: 0.36, grip: 0.95, lean: 10, stability: 1.3, turn: { g: 1.55, r: 0.8 },
+		hull: { L: 12.2, B: 2.9, tMax: 0.4, transomFrac: 0.97, bowPow: 1.6, bowRound: 1.15, sheerY0: 0.86, sheerYm: 0.92, sheerY1: 1.2, keelY: - 0.6, rocker0: 0.45, stemY: 1.0, deadrise0: 20, deadrise1: 44, chineFrac0: 0.84, chineFrac1: 0.5, flare: 1.3, strakes: 3, stepT: [ 0.3, 0.46 ] },
+		livery: { a: 0xb4b8bd, b: 0x111214, c: 0xd71920, d: 0x111214, style: 6, flake: 0.25, gloss: 1 },
+		sound: { kind: 'outboard', pitch: 0.78, cyl: 8 }, cargo: 3, tough: 1.25, crew: 2,
+	},
+	supercat: {
+		name: 'Stiletto 52 Super Cat', maker: 'Marauder', class: 'unlimited', type: 'boat', build: 'supercat', price: 2350000,
+		blurb: 'A 52 ft offshore super cat: two 1,700 hp engines, an enclosed cockpit under a glass canopy, and 175 mph on a calm day.',
+		mass: 10400, hp: 3400, topSpeed: 176, launch: 0.5, propulsion: 'surface', steer: 0.26, grip: 0.84, lean: 5, stability: 1.5, turn: { g: 1.75, r: 0.6 },
+		hull: { L: 15.8, B: 3.7, tMax: 0.45, transomFrac: 0.97, bowPow: 1.5, bowRound: 1.1, sheerY0: 0.9, sheerYm: 0.95, sheerY1: 1.1, keelY: - 0.55, rocker0: 0.5, stemY: 0.75, deadrise0: 16, deadrise1: 30, chineFrac0: 0.95, chineFrac1: 0.7, tunnel: 0.8, flare: 1.12, strakes: 1 },
+		livery: { a: 0xf4f5f6, b: 0x14a3e0, c: 0x3c4046, d: 0x111214, style: 7, gloss: 1 },
+		sound: { kind: 'v8', pitch: 0.7, cyl: 8 }, cargo: 2, tough: 1.15, crew: 2, rooster: 'big',
+	},
+
+	// ---------------------------------------------------------------- v1.8: more offshore and sport boats
+	hardtop: {
+		name: 'Bluewater 46 HT', maker: 'Bluefin Yachts', class: 'offshore', type: 'boat', build: 'hardtop', price: 720000,
+		blurb: 'A 46 ft centre console on five 450 hp outboards: foam-padded decks, a hardtop with radar, underwater lights, and room for the biggest loads.',
+		mass: 10200, hp: 2250, topSpeed: 88, launch: 0.42, propulsion: 'outboard', steer: 0.4, grip: 0.9, lean: 9, stability: 1.45, turn: { g: 1.3, r: 0.85 },
+		hull: { L: 14.0, B: 3.9, tMax: 0.42, transomFrac: 0.92, bowPow: 1.7, bowRound: 1.2, sheerY0: 1.1, sheerYm: 1.2, sheerY1: 1.7, keelY: - 0.7, rocker0: 0.5, stemY: 1.25, deadrise0: 24, deadrise1: 46, chineFrac0: 0.86, chineFrac1: 0.55, flare: 1.45, strakes: 3 },
+		livery: { a: 0x9a9fa6, b: 0xff5a1a, c: 0x16181b, d: 0x2a2c2f, style: 3, gloss: 1 },
+		sound: { kind: 'outboard', pitch: 0.76, cyl: 8 }, cargo: 7, tough: 1.45, crew: 1,
+	},
+	flatty: {
+		name: 'Red Devil 20 Flatty', maker: 'Hot Rod Marine', class: 'offshore', type: 'boat', build: 'flatty', price: 165000,
+		blurb: 'A blown big-block on a 20 ft flat bottom: 900 hp, chrome zoomies, no keel to speak of and a rooster tail you can see from shore. It slides.',
+		mass: 1250, hp: 900, topSpeed: 116, launch: 0.85, propulsion: 'surface', steer: 0.3, grip: 0.68, lean: 4, stability: 1.1, turn: { g: 1.35, r: 1.05 },
+		hull: { L: 6.2, B: 2.15, tMax: 0.45, transomFrac: 0.9, bowPow: 1.7, bowRound: 1.15, sheerY0: 0.42, sheerYm: 0.46, sheerY1: 0.6, keelY: - 0.14, rocker0: 0.55, stemY: 0.42, deadrise0: 3, deadrise1: 16, chineFrac0: 0.95, chineFrac1: 0.75, chineLip: 0.015, flare: 1.15, strakes: 0 },
+		livery: { a: 0xc4142c, b: 0xf4f5f6, c: 0x111214, d: 0x111214, style: 0, flake: 0.9, gloss: 1 },
+		sound: { kind: 'v8', pitch: 1.05, cyl: 8 }, cargo: 1, tough: 0.8, crew: 1, rooster: 'big',
+	},
+	sprint: {
+		name: 'Goldline Jet Sprint', maker: 'Southern Jet', class: 'offshore', type: 'boat', build: 'sprint', price: 230000,
+		blurb: 'A jet sprint boat: a twin-turbo V8 and a jet unit in a welded aluminium hull, two buckets in a roll cage, and turns that pull 4 g.',
+		mass: 1150, hp: 1100, topSpeed: 102, launch: 1.0, propulsion: 'jet', steer: 0.5, grip: 1.35, lean: 14, stability: 1.25, turn: { g: 3.4, r: 2.2 },
+		hull: { L: 4.7, B: 2.05, tMax: 0.5, transomFrac: 0.96, bowPow: 2.8, bowRound: 1.7, sheerY0: 0.66, sheerYm: 0.7, sheerY1: 0.78, keelY: - 0.3, rocker0: 0.55, stemY: 0.62, deadrise0: 16, deadrise1: 30, chineFrac0: 0.86, chineFrac1: 0.65, flare: 1.2, strakes: 1 },
+		livery: { a: 0xe6b83c, b: 0x7cf05a, c: 0x111214, d: 0x16181b, style: 0, flake: 0.3, gloss: 1 },
+		sound: { kind: 'v8', pitch: 1.15, cyl: 8 }, cargo: 1, tough: 1.15, crew: 2,
+	},
+	dayboat: {
+		name: 'Mistral 43 Dayboat', maker: 'Lombardi', class: 'sport', type: 'boat', build: 'dayboat', price: 295000,
+		blurb: 'A 43 ft dayboat: a plumb bow, a low flat sheer in matt olive, a T-top on sculpted legs and twin 600s. Quick, dry and very Riviera.',
+		mass: 7600, hp: 1200, topSpeed: 64, launch: 0.4, propulsion: 'outboard', steer: 0.42, grip: 0.9, lean: 9, stability: 1.4, turn: { g: 1.25, r: 0.9 },
+		hull: { L: 13.1, B: 3.7, tMax: 0.48, transomFrac: 0.95, bowPow: 3.0, bowRound: 1.4, sheerY0: 0.95, sheerYm: 1.0, sheerY1: 1.18, keelY: - 0.62, rocker0: 0.62, rockerPow: 2.6, stemY: 1.12, deadrise0: 22, deadrise1: 44, chineFrac0: 0.88, chineFrac1: 0.6, flare: 1.1, strakes: 2 },
+		livery: { a: 0x5c5f4c, b: 0xff8a00, c: 0x16181b, d: 0x16181b, style: 0, gloss: 0.35 },
+		sound: { kind: 'outboard', pitch: 0.72, cyl: 8 }, cargo: 5, tough: 1.3, crew: 1,
 	},
 
 	// ---------------------------------------------------------------- classic (Water Wars boats)
@@ -162,13 +204,13 @@ export const VEHICLES = {
 	},
 };
 
-export const VEHICLE_ORDER = [ 'sprite', 'fury', 'riptide', 'hydra', 'bass', 'interceptor', 'bluefin', 'wavecutter', 'apex', 'blade', 'fang', 'thunder', 'lobster', 'sportfisher', 'aurelia' ];
+export const VEHICLE_ORDER = [ 'sprite', 'fury', 'riptide', 'hydra', 'bass', 'interceptor', 'bluefin', 'wavecutter', 'dayboat', 'apex', 'flatty', 'sprint', 'blade', 'hardtop', 'fang', 'sixpack', 'supercat', 'lobster', 'sportfisher', 'aurelia' ];
 
 export const MPH = 0.44704; // m/s per mph
 export const KNOT = 0.514444;
 
 // Liveries the paint shop offers (and the AI racers wear)
-export const LIVERY_STYLES = [ 'Solid', 'Swoosh', 'Racing stripes', 'Two-tone', 'Flames', 'Tiger' ];
+export const LIVERY_STYLES = [ 'Solid', 'Swoosh', 'Racing stripes', 'Two-tone', 'Flames', 'Tiger', 'Offshore', 'Shards' ];
 export const PAINT_SWATCHES = [
 	0xf4f5f6, 0xc9ccd0, 0x6b7077, 0x16181b, 0x050506, 0xd71920, 0x8e0f17, 0xff4a1a, 0xff8a00,
 	0xffd400, 0xe8ff2e, 0x9dff2e, 0x2fd06a, 0x0b7a4b, 0x00c2b8, 0x14a3e0, 0x0050d0, 0x0b2d52,

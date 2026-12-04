@@ -21,6 +21,7 @@ import { commonModule } from '../../engine/render/wgsl/common.js';
 //   33 chequered banner            34 inflatable PVC (marks, RIB tubes)
 //   35 lamp (emissive: nav lights) 36 varnished planked deck (mahogany, caulked seams)
 //   37 varnished burl / figured mahogany topsides
+//   38 foam deck pad (EVA): brushed grooves in panels, piping round each in the secondary colour
 //
 // Every hull: wet near the waterline (darker, glossier), and when you have a sponsor their decal on the
 // topsides aft (the spon uniform: rgb + on).
@@ -28,11 +29,12 @@ import { commonModule } from '../../engine/render/wgsl/common.js';
 // Livery (per material: one per racer slot, created up front so their pipelines compile while
 // loading): colours A primary, B secondary, C accent, D trim; style:
 //   0 solid with a pinstripe   1 swoosh   2 racing stripes   3 two-tone split   4 flames   5 tiger
+//   6 offshore (a dark field sweeping up aft under pinstripes; stripes over the deck)   7 shards
 // flake (metal flake under clear coat, bass boats), race number (0 = none).
 export const PAT = {
 	plain: 0, hull: 20, deck: 21, bottom: 22, nonskid: 23, vinyl: 24, carbon: 25, chrome: 26,
 	alu: 27, rubber: 28, lcd: 29, visor: 30, fabric: 31, cowl: 32, checker: 33, inflatable: 34,
-	lamp: 35, wood: 36, burl: 37,
+	lamp: 35, wood: 36, burl: 37, pad: 38,
 };
 export const TINT = { none: 0, primary: 1, secondary: 2, accent: 3, trim: 4 };
 
@@ -135,6 +137,30 @@ const LIVERY_WGSL = /* wgsl */`
 		let f = crFill( ( 1.0 - u ) - reach - abs( tongue ) * 0.25 );
 		let core = crFill( ( 1.0 - u ) - reach * 0.65 - abs( tongue ) * 0.25 );
 		paint = mix( mix( paint, mat.colB, f ), mat.colC, core );
+	} else if ( style > 5.5 && style < 6.5 ) {
+		// offshore: a dark field sweeping up aft under twin pinstripes, a long band under the sheer
+		let edgeL = 0.22 + 0.9 * pow( 1.0 - u, 1.7 );
+		let d = hh - edgeL;
+		let field = crFill( d );
+		let p1 = crFill( abs( d - 0.05 ) - 0.014 );
+		let p2 = crFill( abs( d - 0.11 ) - 0.008 ) * smoothstep( 0.05, 0.15, u );
+		let band = crFill( abs( hh - 0.74 ) - 0.045 ) * smoothstep( 0.03, 0.2, u ) * ( 1.0 - smoothstep( 0.9, 0.99, u ) );
+		let bandPin = crFill( abs( hh - 0.665 ) - 0.008 ) * smoothstep( 0.03, 0.2, u ) * ( 1.0 - smoothstep( 0.9, 0.99, u ) );
+		paint = mix( paint, mat.colB, max( field, band ) );
+		paint = mix( paint, mat.colC, max( max( p1, p2 ), bandPin ) );
+	} else if ( style > 6.5 && style < 7.5 ) {
+		// shards: angled stripes of varied width raking forward from the stern, thinning out toward the
+		// bow, each with an accent edge
+		let sl = u * 3.4 + hh * 0.75;
+		let id = floor( sl * 2.2 );
+		let f = fract( sl * 2.2 );
+		let w = 0.16 + 0.22 * crHash( vec3f( id, 1.3, 2.1 ) );
+		let on = step( 0.3, crHash( vec3f( id, 4.7, 9.2 ) ) ) * ( 1.0 - smoothstep( 0.62, 0.86, u + hh * 0.15 ) );
+		let shard = crFill( abs( f - 0.5 ) - w * 0.5 ) * on;
+		let edge = crFill( abs( f - 0.5 - w * 0.5 - 0.05 ) - 0.025 ) * on;
+		let base2 = crFill( hh - 0.16 ); // a dark boot stripe along the chine
+		paint = mix( paint, mat.colB, max( shard, base2 ) );
+		paint = mix( paint, mat.colC, edge );
 	} else {
 		// tiger stripes
 		let st = sin( ( u * 26.0 + hh * 5.0 ) + crFbm( vec3f( u * 6.0, hh * 4.0, 3.0 ) ) * 5.0 );
@@ -210,7 +236,28 @@ export function createCraftMaterial( name = 'craft' ) {
 		rough = mix( 0.35, 0.12, mat.style.w );
 	} else if ( pat > 20.5 && pat < 21.5 ) {
 		// deck / hood: the primary colour (a part tinted otherwise keeps its tint)
-		if ( tint < 0.5 ) { col = mat.colA * base; }
+		if ( tint < 0.5 ) {
+			col = mat.colA * base;
+			// the offshore liveries carry their stripes over the deck (low, deck-height faces only)
+			let ax = abs( lp.x );
+			let low = 1.0 - smoothstep( mat.dims.z + 0.25, mat.dims.z + 0.35, lp.y );
+			let uu = clamp( lp.z / mat.dims.x + 0.5, 0.0, 1.0 );
+			let taper = 1.0 - smoothstep( 0.7, 0.95, uu );
+			if ( mat.style.x > 5.5 && mat.style.x < 6.5 ) {
+				let s1 = crFill( abs( ax - 0.32 ) - 0.09 ) * taper;
+				let s2 = crFill( abs( ax - 0.46 ) - 0.012 ) * taper;
+				col = mix( mix( col, mat.colB * base, s1 * low ), mat.colC * base, s2 * low );
+			} else if ( mat.style.x > 6.5 && mat.style.x < 7.5 ) {
+				let sl = lp.z * 0.9 + ax * 1.6;
+				let id = floor( sl * 1.6 );
+				let f = fract( sl * 1.6 );
+				let on = step( 0.35, crHash( vec3f( id, 2.9, 5.1 ) ) );
+				let w = 0.18 + 0.2 * crHash( vec3f( id, 7.3, 1.9 ) );
+				let shard = crFill( abs( f - 0.5 ) - w * 0.5 ) * on * crFill( ax - 0.75 ) * taper;
+				let edge = crFill( abs( f - 0.5 - w * 0.5 - 0.06 ) - 0.025 ) * on * crFill( ax - 0.75 ) * taper;
+				col = mix( mix( col, mat.colB * base, shard * low ), mat.colC * base, edge * low );
+			}
+		}
 		cc = mat.style.w; ccR = 0.05;
 		rough = mix( 0.4, 0.14, mat.style.w );
 	} else if ( pat > 21.5 && pat < 22.5 ) {
@@ -234,7 +281,9 @@ export function createCraftMaterial( name = 'craft' ) {
 		let seamD = min( abs( abs( lp.x ) - 0.1 ), abs( fract( lp.z * 4.0 ) - 0.5 ) * 0.25 );
 		let seam = 1.0 - smoothstep( 0.004, 0.009, seamD );
 		let stitch = seam * step( 0.5, fract( ( lp.z + lp.x ) * 160.0 ) );
-		col = base * ( 0.92 + g * 0.12 ) * ( 1.0 - seam * 0.35 ) + vec3f( stitch * 0.12 );
+		// (the secondary / accent colours tint it: piping, a contrast panel; trim-tinted seats stay as modelled)
+		let vb = select( base, col, tint > 1.5 && tint < 3.5 );
+		col = vb * ( 0.92 + g * 0.12 ) * ( 1.0 - seam * 0.35 ) + vec3f( stitch * 0.12 );
 		h = g * 0.0002 - seam * 0.0015;
 		rough = 0.42 + g * 0.1;
 		cc = 0.25; ccR = 0.3;
@@ -309,6 +358,22 @@ export function createCraftMaterial( name = 'craft' ) {
 		let fig = 0.5 + 0.5 * sin( g * 34.0 + crNoise( lp * 21.0 ) * 3.0 );
 		col = base * ( 0.62 + 0.55 * fig * fig );
 		rough = 0.25; cc = 1.0; ccR = 0.015;
+	} else if ( pat > 37.5 && pat < 38.5 ) {
+		// foam deck pad (EVA): 0.9 m panels with brushed grooves, a piping of the secondary colour round
+		// each panel, a little darker where the panels butt together
+		let q = vec2f( lp.x, lp.z ) * 1.1;
+		let cell = abs( fract( q ) - 0.5 );
+		let e = max( cell.x, cell.y );
+		let aw = fwidth( e ) + 1e-5;
+		let piping = smoothstep( 0.472 - aw, 0.472 + aw, e ) * ( 1.0 - smoothstep( 0.486 - aw, 0.486 + aw, e ) );
+		let seam = smoothstep( 0.49 - aw, 0.49 + aw, e );
+		let gq = ( lp.x + lp.z ) * 260.0;
+		let aa = 1.0 - smoothstep( 0.3, 1.2, fwidth( gq ) );
+		let groove = 0.5 + 0.5 * sin( gq );
+		col = col * ( 0.88 + 0.16 * groove * aa ) * ( 1.0 - seam * 0.5 );
+		col = mix( col, mat.colB, piping );
+		h = groove * aa * 0.0003 - seam * 0.0015;
+		rough = 0.88;
 	}
 	// metal flake on the painted parts
 	if ( mat.style.y > 0.01 && ( ( pat > 19.5 && pat < 22.5 ) || pat > 31.5 ) ) {

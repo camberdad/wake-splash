@@ -189,9 +189,9 @@ export const EVENTS = [
 export const CLASS_FIELD = {
 	'pwc-rec': [ 'sprite' ],
 	'pwc-pro': [ 'riptide', 'hydra', 'fury', 'riptide', 'hydra' ],
-	sport: [ 'bass', 'interceptor', 'wavecutter', 'bluefin', 'bass' ],
-	offshore: [ 'apex', 'fang', 'blade', 'apex' ],
-	unlimited: [ 'thunder' ],
+	sport: [ 'bass', 'interceptor', 'wavecutter', 'bluefin', 'dayboat', 'bass' ],
+	offshore: [ 'apex', 'fang', 'blade', 'flatty', 'sprint', 'hardtop', 'apex' ],
+	unlimited: [ 'supercat', 'sixpack', 'supercat', 'sixpack' ],
 	classic: [ 'lobster', 'sportfisher', 'aurelia', 'lobster' ],
 };
 

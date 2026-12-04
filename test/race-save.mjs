@@ -92,4 +92,13 @@ e.recordDelivery( { ok: true, pay: 2400, km: 1.8 } );
 e.recordDelivery( { ok: false, km: 0.6 } );
 ok( e.money === before + 2400 && e.deliveries.done === 1 && e.deliveries.failed === 1 && new RaceState().load().deliveries.done === 1, 'deliveries pay, count and save' );
 
+// v1.8: the Thunderbolt hydroplane left the dealership: an owner's save gets the super cat, paint kept
+{
+	const old = new RaceState().fromJSON( { money: 10, garage: { sprite: {}, thunder: { livery: { a: 0x123456, style: 2 }, upgrades: { engine: 2 } } }, selected: 'thunder' } );
+	ok( old.garage.supercat && ! old.garage.thunder && old.selected === 'supercat' && old.garage.supercat.livery.a === 0x123456 && old.garage.supercat.upgrades.engine === 2 && old.garage.sprite,
+		'a saved Thunderbolt becomes the Stiletto super cat, with its paint, parts and selection' );
+	const both = new RaceState().fromJSON( { garage: { thunder: { livery: { a: 1 } }, supercat: { livery: { a: 2 } } }, selected: 'supercat' } );
+	ok( both.garage.supercat.livery.a === 2 && Object.keys( both.garage ).length === 1, 'an owner of both keeps their own super cat' );
+}
+
 process.exit( fails ? 1 : 0 );

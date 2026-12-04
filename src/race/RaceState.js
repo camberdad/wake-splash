@@ -20,6 +20,9 @@ const BACKUP = KEY + '.bak';
 export const START_RATING = 1000;
 export const START_MONEY = 4000;
 export const START_CRAFT = 'sprite';
+// craft that left the dealership, and what an owner's save gets in their place (same class, kept paint)
+export const RETIRED = { thunder: 'supercat' };
+const current = ( id ) => RETIRED[ id ] || id;
 
 function storage() {
 
@@ -104,7 +107,8 @@ export class RaceState {
 
 			const s = storage();
 			const d = s && JSON.parse( s.getItem( KEY ) || 'null' );
-			if ( d && d.selected && VEHICLES[ d.selected ] && d.garage && d.garage[ d.selected ] ) return d.selected;
+			const sel = d && current( d.selected );
+			if ( sel && VEHICLES[ sel ] && d.garage && ( d.garage[ d.selected ] || d.garage[ sel ] ) ) return sel;
 
 		} catch ( e ) { /* fresh start */ }
 
@@ -143,15 +147,16 @@ export class RaceState {
 		this.reset();
 		this.money = Number.isFinite( d.money ) ? d.money : START_MONEY;
 		this.garage = {};
-		for ( const [ id, g ] of Object.entries( d.garage || {} ) ) {
+		for ( const [ old, g ] of Object.entries( d.garage || {} ) ) {
 
-			if ( ! VEHICLES[ id ] ) continue;
+			const id = current( old );
+			if ( ! VEHICLES[ id ] || ( id !== old && d.garage[ id ] ) ) continue;
 			this.garage[ id ] = { upgrades: { ...defaultUpgrades(), ...( g.upgrades || {} ) }, livery: { ...defaultLivery( id ), ...( g.livery || {} ) } };
 
 		}
 
 		if ( ! Object.keys( this.garage ).length ) this.garage[ START_CRAFT ] = { upgrades: defaultUpgrades(), livery: defaultLivery( START_CRAFT ) };
-		this.selected = this.garage[ d.selected ] ? d.selected : Object.keys( this.garage )[ 0 ];
+		this.selected = this.garage[ current( d.selected ) ] ? current( d.selected ) : Object.keys( this.garage )[ 0 ];
 		this.name = d.name || '';
 		this.number = d.number || 7;
 		this.rep = d.rep || 0;

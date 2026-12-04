@@ -659,7 +659,7 @@ export class RaceGame {
 		this.fx.craft( {
 			pos: b.position, quat: b.quaternion, vel: b.velocity, speed: Math.max( 0, b.forwardSpeed ), def: this.player.def || VEHICLES.sprite,
 			anchors: app.boat.asset ? app.boat.asset.anchors : { rooster: b.model.propeller }, airborne: b.airborne, throttle: Math.max( 0, b.throttle ) * ( b.hold ? 0 : 1 ), dist: 0,
-			lines: b.lines, landing: this._landing || 0, impact,
+			lines: b.lines, landing: this._landing || 0, impact, yawRate: b.angular ? b.angular.y : 0,
 		} );
 		if ( this._landing > 0.3 ) this.cam.kick( this._landing * 0.6 );
 		if ( this.mode === 'free' ) this.deliveries.knock( Math.max( this._landing || 0, impact ) );
@@ -668,6 +668,21 @@ export class RaceGame {
 		const rig = app.boat;
 		rig.lean = b.vis ? b.vis.roll : 0;
 		rig.tuck = Math.min( 1, Math.max( 0, b.forwardSpeed ) / 25 );
+		// the other craft's wakes
+		if ( app.trails ) {
+
+			const list = [];
+			if ( race ) for ( const r of race.racers ) {
+
+				if ( r.isPlayer || ! r.active || ! r.asset ) continue;
+				list.push( { key: r, x: r.pos.x, z: r.pos.z, fx: Math.sin( r.yaw ), fz: Math.cos( r.yaw ), u: r.airborne ? 0 : r.u, L: r.asset.lines.length, B: r.asset.lines.p.B } );
+
+			}
+
+			app.trails.update( this.time, list, app.camera.position );
+
+		}
+
 		// AI spray
 		if ( race ) for ( const r of race.racers ) {
 
@@ -675,7 +690,7 @@ export class RaceGame {
 			const d = Math.hypot( r.pos.x - app.camera.position.x, r.pos.z - app.camera.position.z );
 			if ( d > 400 ) continue;
 			_v.set( r.pos.x, r.y, r.pos.z );
-			this.fx.craft( { pos: _v, quat: r.quaternion, vel: r.vel, speed: r.u, def: r.def, anchors: r.asset.anchors, airborne: r.airborne, throttle: Math.max( 0, r.throttle ), dist: d, lines: r.asset.lines, landing: r._landing || 0, impact: r._impact || 0 } );
+			this.fx.craft( { pos: _v, quat: r.quaternion, vel: r.vel, speed: r.u, def: r.def, anchors: r.asset.anchors, airborne: r.airborne, throttle: Math.max( 0, r.throttle ), dist: d, lines: r.asset.lines, landing: r._landing || 0, impact: r._impact || 0, yawRate: r.yawRate || 0 } );
 			r._landing = 0;
 			r._impact = 0;
 

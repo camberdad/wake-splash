@@ -549,6 +549,8 @@ function buildRunabout( def, lines ) {
 
 }
 
+export { closeTransom, splitTris };
+
 export const MORE_BUILDS = { rib: buildRib, console: buildConsole, tunnel: buildTunnel, runabout: buildRunabout };
 
 export function buildMoreBoat( def, lines ) {
