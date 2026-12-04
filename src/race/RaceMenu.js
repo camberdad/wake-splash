@@ -70,7 +70,18 @@ export class RaceMenu {
 		this.dealerId = null;
 		this.garageTab = 'perf';
 		// keep keys typed in the menus from driving the craft
-		root.addEventListener( 'keydown', ( e ) => e.stopPropagation() );
+		root.addEventListener( 'keydown', ( e ) => {
+
+			e.stopPropagation();
+			// Tab / Esc in the home menu over free ride: back to the water
+			if ( this.game.homeOpen && ( e.code === 'Tab' || ( e.code === 'Escape' && this.screen === 'main' ) ) && ! /INPUT|SELECT|TEXTAREA/.test( e.target.tagName ) ) {
+
+				e.preventDefault();
+				this.game.toggleHome( false );
+
+			}
+
+		} );
 		root.addEventListener( 'pointerdown', ( e ) => e.stopPropagation() );
 		this.state.onChange( () => this.refreshWallet() );
 		this.show( 'main' );
@@ -149,6 +160,7 @@ export class RaceMenu {
 		const id = st.selected, def = VEHICLES[ id ];
 		const left = h( 'div', 'ws-main-left' );
 		const nav = h( 'div', 'ws-nav' );
+		if ( g.homeOpen ) nav.append( this.btn( '<b>Back to the water</b><span>Carry on where you were · Tab</span>', 'big go', () => g.toggleHome( false ) ) );
 		nav.append(
 			this.btn( '<b>Career</b><span>Race round the island: regions, championships, sponsors</span>', 'big primary', () => this.show( 'events' ) ),
 			this.btn( '<b>Side Jobs <i class="ws-tag">Career option</i></b><span>Optional deliveries round the island for extra cash</span>', 'big career-extra', () => this.show( 'jobs' ) ),
@@ -1563,6 +1575,12 @@ export class RaceMenu {
 
 			g.paused = false;
 			g.restartRace();
+
+		} ) );
+		if ( g.mode === 'free' ) box.append( this.btn( 'Home menu (Tab)', 'big', () => {
+
+			g.paused = false;
+			g.toggleHome( true );
 
 		} ) );
 		if ( g.mode === 'free' ) box.append( this.btn( 'Back on the water (R)', 'big', () => {

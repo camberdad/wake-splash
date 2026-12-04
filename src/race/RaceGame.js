@@ -102,6 +102,7 @@ export class RaceGame {
 		this.hud = null;
 		this.menu = null;
 		this.preview = null; // a dealership craft shown in the showroom
+		this.homeOpen = null; // the home menu over free ride (Tab): where you were, to go back to
 		const b = app.boatCtl;
 		b.onSlam = ( s ) => {
 
@@ -208,6 +209,7 @@ export class RaceGame {
 
 	toMenu() {
 
+		this.homeOpen = null;
 		if ( this.state._dirty ) this.state.saveQuiet();
 		this.endRace();
 		this.mode = 'menu';
@@ -226,6 +228,9 @@ export class RaceGame {
 	// free ride: dock = a delivery dock's id to start beside it (the side jobs menu)
 	async freeRide( id = null, { dock = null } = {} ) {
 
+		// from the home menu over free ride: carry on where you were
+		if ( this.homeOpen && ! id && ! dock ) return this.backToWater();
+		this.homeOpen = null;
 		this.endRace();
 		if ( id && id !== this._craftId ) await this.setPlayerCraft( id, { preview: ! this.state.owns( id ) } );
 		const b = this.app.boatCtl;
@@ -277,6 +282,7 @@ export class RaceGame {
 		const prog = ev.series ? st.series[ ev.series ] : null;
 		if ( ev.series && ( ! prog || prog.done || prog.round !== ev.round ) ) return { error: 'Start the championship first' };
 		if ( ! quick ) st.select( id );
+		this.homeOpen = null;
 		this.endRace();
 		if ( this.menu ) this.menu.loading( true, `Heading to ${ TRACKS[ ev.track ].name }…` );
 		await this.setPlayerCraft( id );
@@ -444,6 +450,7 @@ export class RaceGame {
 		const c = this.controls.read();
 		this.ctl = c;
 		if ( c.pause && this.mode !== 'menu' ) this.togglePause();
+		else if ( c.home && this.mode !== 'menu' ) this.toggleHome();
 		if ( this.paused ) {
 
 			b.setInput( 0, 0, dt );
@@ -487,6 +494,8 @@ export class RaceGame {
 
 	togglePause( force ) {
 
+		// the home menu is open: Esc goes back to the water, where you were
+		if ( this.homeOpen ) return this.toggleHome( false );
 		const on = force ?? ! this.paused;
 		if ( on === this.paused ) return;
 		this.paused = on;
@@ -496,6 +505,60 @@ export class RaceGame {
 			if ( this.menu ) this.menu.show( 'pause' );
 
 		} else if ( this.menu ) this.menu.hide();
+
+	}
+
+	// Tab: the home menu (career, garage, dealership, side jobs, ...) over free ride, without leaving your
+	// spot: the craft holds where it is (a look in the garage or dealership may show a craft at the
+	// showroom), and back on the water puts you where you were, heading the same way, in the craft you
+	// have selected. In a race it's the pause menu.
+	toggleHome( force ) {
+
+		if ( this.mode === 'race' ) return this.togglePause( force );
+		const on = force ?? ! this.homeOpen;
+		if ( on === !! this.homeOpen ) return;
+		if ( on ) {
+
+			if ( this.mode !== 'free' ) return;
+			const b = this.app.boatCtl;
+			this.homeOpen = { x: b.position.x, z: b.position.z, yaw: b.getYaw(), craft: this._craftId };
+			this.paused = true;
+			if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();
+			if ( this.menu ) this.menu.show( 'main' );
+
+		} else this.backToWater();
+
+	}
+
+	async backToWater() {
+
+		const spot = this.homeOpen;
+		this.homeOpen = null;
+		if ( ! spot || this.mode !== 'free' ) return;
+		if ( this.menu ) this.menu.loading( true, 'Back on the water…' );
+		const id = this.state.selected;
+		if ( id !== this._craftId || this._preview ) await this.setPlayerCraft( id );
+		const b = this.app.boatCtl;
+		b.moored = false;
+		b.hold = false;
+		b.driven = true;
+		if ( Math.hypot( b.position.x - spot.x, b.position.z - spot.z ) > 0.5 || spot.craft !== this._craftId ) {
+
+			b.place( spot.x, spot.z, spot.yaw );
+			this.cam.init = false;
+
+		}
+
+		this.paused = false;
+		if ( this.menu ) {
+
+			this.menu.loading( false );
+			this.menu.hide();
+
+		}
+
+		if ( this.hud ) this.hud.setMode( 'free' );
+		this.app.input.requestLock && this.app.input.requestLock();
 
 	}
 
@@ -1130,7 +1193,7 @@ export class RaceGame {
 
 		const app = this.app, b = app.boatCtl;
 		const wh = app.cameraWaterHeight ?? 0;
-		if ( this.mode === 'menu' || ( this.paused && this.mode === 'race' && this.menu && this.menu.screen === 'results' ) ) {
+		if ( this.mode === 'menu' || this.homeOpen || ( this.paused && this.mode === 'race' && this.menu && this.menu.screen === 'results' ) ) {
 
 			const size = b.lines ? b.lines.length : 3.3;
 			this.cam.orbit( dt, b.position, size );

@@ -502,3 +502,6 @@ div.ws-warn span { font: 600 14px var(--ws-cond); letter-spacing: 0.1em; }
 .ws-nav .career-extra { margin-left: 18px; border-left: 3px solid #ffc94a; }
 .ws-tag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 9px; background: rgba(255, 201, 74, 0.18);
 	color: #ffc94a; font-size: 10px; font-style: normal; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; vertical-align: middle; }
+
+/* the home menu over free ride: the way back to the water */
+.ws-nav .go { border-left: 3px solid #4dff9a; background: linear-gradient( 90deg, rgba(77, 255, 154, 0.22), rgba(77, 255, 154, 0.05) ); }
