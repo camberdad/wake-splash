@@ -5,7 +5,7 @@
 // sent (no personal details): name, number, rank, rep, rating, race stats, career earnings, distance on
 // the water, deliveries and best laps.
 
-const API = ( import.meta.env && import.meta.env.VITE_LEADERBOARD_URL ) || 'https://wakesplash-api.camberdad.com';
+export const API = ( import.meta.env && import.meta.env.VITE_LEADERBOARD_URL ) || 'https://wakesplash-api.camberdad.com';
 
 async function call( path, opts = {} ) {
 

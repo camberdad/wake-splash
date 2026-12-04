@@ -1,5 +1,5 @@
 import { Vector3 } from '../engine/index.js';
-import { VEHICLES, MPH } from './Vehicles.js';
+import { VEHICLES, MPH, CLASSES } from './Vehicles.js';
 import { TRACKS } from './Tracks.js';
 import { EVENTS, CLASS_FIELD, AI_NAMES, AI_LIVERIES, DIFFICULTY, RIVAL_LIVERY, FORMATS, trialTargets } from './Events.js';
 import { RaceState } from './RaceState.js';
@@ -21,6 +21,7 @@ import { RaceInput } from './RaceInput.js';
 import { RaceHUD } from './RaceHUD.js';
 import { RaceMenu } from './RaceMenu.js';
 import { BoatSpray } from '../player/BoatSpray.js';
+import { NetRoom, NET_HZ, NET_DELAY } from './Net.js';
 
 // Wake Splash: the racing game on top of Water Wars' world. Takes the place of Water Wars' Game:
 //
@@ -29,7 +30,8 @@ import { BoatSpray } from '../player/BoatSpray.js';
 //   free    free ride: your craft, anywhere on the water
 //   race    an event: the flyover, the start lights, the race (gates, laps, the field), the finish, results
 //           (a championship round: its season's named field, points; an endurance race: fuel, wear and
-//           the pit pontoon; a sponsor's bonuses)
+//           the pit pontoon; a sponsor's bonuses), or an online race against other players (Net.js: their
+//           craft where their games say they are; the lights on the server's clock; the server's results)
 //
 // It owns the camera (RaceCamera), drives the player's craft (App.boatCtl, a CraftController), runs the
 // AI field and the course, and keeps the career save (RaceState).
@@ -103,6 +105,7 @@ export class RaceGame {
 		this.menu = null;
 		this.preview = null; // a dealership craft shown in the showroom
 		this.homeOpen = null; // the home menu over free ride (Tab): where you were, to go back to
+		this.net = null; // the online race room you're in (Net.js)
 		const b = app.boatCtl;
 		b.onSlam = ( s ) => {
 
@@ -424,7 +427,7 @@ export class RaceGame {
 
 	restartRace() {
 
-		if ( ! this.race ) return;
+		if ( ! this.race || this.race.net ) return;
 		this.startEvent( this.race.ev );
 
 	}
@@ -435,7 +438,13 @@ export class RaceGame {
 		if ( ! this.race ) return;
 		this.race = null;
 		this.course.show( null );
-		for ( const r of this.ai ) r.hide();
+		for ( const r of this.ai ) {
+
+			r.hide();
+			r.remote = false;
+
+		}
+
 		this.audio.stopAll();
 		if ( this.hud ) this.hud.endRace();
 
@@ -632,7 +641,7 @@ export class RaceGame {
 		app.player.position.copy( b.position );
 		this.fx.begin( dt );
 		const race = this.race;
-		if ( race && ! this.paused ) this.updateRace( dt, race );
+		if ( race && ( ! this.paused || race.net ) ) this.updateRace( dt, race ); // (online, the race goes on behind the pause menu)
 		// the player's spray: the bow burying into a crest (the hull's immersion rising fast), landings, the rooster tail
 		const imm = b.immersion || 0;
 		const dImm = ( imm - ( this._imm ?? imm ) ) / Math.max( dt, 1e-3 );
@@ -688,7 +697,8 @@ export class RaceGame {
 		const b = this.app.boatCtl, p = this.player, path = race.path;
 		race.t += dt;
 		// ---- phases
-		if ( race.phase === 'intro' ) {
+		if ( race.net ) this.netPhases( race );
+		else if ( race.phase === 'intro' ) {
 
 			b.hold = true;
 			if ( race.t > 3.2 || ( this.ctl && this.ctl.any && race.t > 0.6 ) ) {
@@ -738,6 +748,7 @@ export class RaceGame {
 		// ---- the player along the course
 		this.trackPlayer( race, dt );
 		this.updatePit( race, dt );
+		if ( race.net ) this.netSend( race, dt );
 		// ---- the AI
 		const ctx = this._ctx || ( this._ctx = {} );
 		ctx.path = path; ctx.go = go; ctx.countdown = race.phase === 'countdown'; ctx.time = this.time; ctx.racers = race.racers; ctx.terrain = this.app.terrainData;
@@ -745,6 +756,14 @@ export class RaceGame {
 		for ( const r of race.racers ) {
 
 			if ( r.isPlayer || ! r.active ) continue;
+			// another player online: where their game says they were a moment ago
+			if ( r.remote ) {
+
+				r.netStep( dt, race.time - NET_DELAY );
+				continue;
+
+			}
+
 			// a little rubber band, so a race stays a race
 			const gap = r.progress - p.progress;
 			const diff = DIFFICULTY[ this.state.settings.difficulty ] || DIFFICULTY.normal;
@@ -824,8 +843,17 @@ export class RaceGame {
 
 		if ( race.phase === 'done' && ! race.results ) {
 
-			const allIn = race.racers.every( ( r ) => ! r.active || r.finished );
-			if ( allIn || this.time - race.finishAt > 9 ) this.finishRace( race );
+			if ( race.net ) {
+
+				// online: the server calls the results (everyone home, or a minute after the first)
+				if ( ! this.net ) this.finishNetRace( race, null );
+
+			} else {
+
+				const allIn = race.racers.every( ( r ) => ! r.active || r.finished );
+				if ( allIn || this.time - race.finishAt > 9 ) this.finishRace( race );
+
+			}
 
 		}
 
@@ -986,6 +1014,12 @@ export class RaceGame {
 		const p = this.player;
 		p.finished = true;
 		p.finishTime = race.time;
+		if ( race.net && this.net ) {
+
+			this.net.send( { t: 'finish', time: p.finishTime, penalty: p.penalty, best: p.lapTimes.length ? Math.min( ...p.lapTimes ) : null } );
+			if ( race.racers.some( ( r ) => ! r.isPlayer && r.active && ! r.finished ) ) setTimeout( () => this.race === race && ! race.results && this.toast( 'Waiting for the others to finish…', 4000 ), 2800 );
+
+		}
 		const t = p.finishTime + p.penalty;
 		if ( race.format === 'timetrial' ) {
 
@@ -1078,7 +1112,7 @@ export class RaceGame {
 		const bodies = [];
 		for ( const r of race.racers ) {
 
-			if ( ! r.active ) continue;
+			if ( ! r.active || r.remote ) continue; // (online: no contact between players' craft)
 			const isP = r.isPlayer;
 			const pos = isP ? b.position : r.pos;
 			const yaw = isP ? b.getYaw() : r.yaw;
@@ -1188,6 +1222,364 @@ export class RaceGame {
 
 	}
 
+	// ---------------------------------------------------------------- online racing (Net.js)
+
+	// the craft you'd race in a room of class cls: your selected one if it's of the class, else your first
+	netCraftFor( cls ) {
+
+		const st = this.state;
+		if ( VEHICLES[ st.selected ] && VEHICLES[ st.selected ].class === cls && st.owns( st.selected ) ) return st.selected;
+		return Object.keys( st.garage ).find( ( v ) => VEHICLES[ v ] && VEHICLES[ v ].class === cls ) || null;
+
+	}
+
+	netHello( id ) {
+
+		const st = this.state;
+		return { name: st.name, number: st.number, cls: VEHICLES[ id ].class, craft: id, livery: st.craft( id ).livery };
+
+	}
+
+	// join room `code` (of class cls): resolves in its lobby
+	async netJoin( code, cls ) {
+
+		this.netLeave();
+		const id = this.netCraftFor( cls );
+		if ( ! id ) throw new Error( `You need a ${ CLASSES[ cls ] ? CLASSES[ cls ].name : cls } craft for this room. The dealership has them.` );
+		const net = new NetRoom( code );
+		await net.connect( this.netHello( id ) );
+		this.net = net;
+		net.on( ( m ) => this.onNet( net, m ) );
+		if ( this.state.selected !== id ) this.state.select( id );
+		if ( id !== this._craftId || this._preview ) this.setPlayerCraft( id, { place: true } );
+		return net;
+
+	}
+
+	// race another of your craft (of the room's class) in this room
+	netSetCraft( id ) {
+
+		if ( ! this.net || ! this.state.owns( id ) ) return;
+		this.state.select( id );
+		this.net.send( { t: 'craft', cls: VEHICLES[ id ].class, craft: id, livery: this.state.craft( id ).livery, number: this.state.number } );
+		this.setPlayerCraft( id, { place: true } );
+
+	}
+
+	netLeave() {
+
+		const n = this.net;
+		this.net = null;
+		if ( n ) n.close();
+		if ( this.race && this.race.net && ! this.race.results ) this.endRace();
+
+	}
+
+	onNet( net, m ) {
+
+		if ( net !== this.net ) return;
+		const race = this.race && this.race.net ? this.race : null;
+		const who = ( id ) => race && race.racers.find( ( r ) => r.netId === id );
+		switch ( m.t ) {
+
+			case 'start':
+				this.startNet( m );
+				break;
+			case 'st': {
+
+				const r = who( m.id );
+				if ( r ) r.netPush( m );
+				break;
+
+			}
+
+			case 'finish': {
+
+				const r = who( m.id );
+				if ( r && ! r.finished ) {
+
+					r.finished = true;
+					r.finishTime = m.time;
+					r.penalty = m.penalty || 0;
+					if ( this.hud && ! this.player.finished ) this.toast( `${ r.name } finished · ${ fmt( m.time + r.penalty ) }`, 2200 );
+
+				}
+
+				break;
+
+			}
+
+			case 'left': {
+
+				const r = who( m.id );
+				if ( r && ! r.finished ) {
+
+					r.gone = true;
+					r.hide();
+					this.toast( `${ r.name } left the race`, 2200 );
+
+				}
+
+				break;
+
+			}
+
+			case 'results':
+				if ( race && race.netSeq === m.seq ) this.finishNetRace( race, m );
+				break;
+			case 'closed':
+				this.net = null;
+				this.toast( 'Lost the connection to the room', 3500 );
+				if ( race && ! race.results ) this.finishNetRace( race, null );
+				else if ( this.menu && this.menu.screen === 'netlobby' ) this.menu.show( 'online' );
+				return;
+			case 'error':
+				this.toast( m.msg, 3500 );
+				break;
+
+		}
+
+		if ( this.menu && this.menu.screen === 'netlobby' && ( m.t === 'room' || m.t === 'results' ) ) this.menu.show( 'netlobby' );
+
+	}
+
+	// the host started a race: the course, the grid (the server's order), the others' craft
+	async startNet( m ) {
+
+		const net = this.net;
+		if ( ! net ) return;
+		const st = this.state, S = m.settings || {}, track = TRACKS[ S.track ];
+		const me = m.racers.findIndex( ( r ) => r.id === net.you );
+		if ( ! track || me < 0 ) return; // (joined after the start: the next race)
+		const id = this.netCraftFor( m.cls );
+		if ( ! id ) return;
+		this.homeOpen = null;
+		this.endRace();
+		this.paused = false;
+		if ( this.menu ) this.menu.loading( true, `Heading to ${ track.name }…` );
+		await this.setPlayerCraft( id );
+		this.conditions( track.sea, track.time );
+		const path = new CoursePath( track, this.app.terrainData, { reverse: !! S.reverse } );
+		this.course.show( path );
+		const format = track.drag ? 'drag' : track.loop === false ? 'sprint' : 'circuit';
+		const n = m.racers.length;
+		const vidOf = ( r ) => VEHICLES[ r.craft ] && VEHICLES[ r.craft ].class === m.cls ? r.craft : ( CLASS_FIELD[ m.cls ] || [ id ] )[ 0 ];
+		const L = Math.max( 3.3, ...m.racers.map( ( r ) => VEHICLES[ vidOf( r ) ].hull.L ), VEHICLES[ id ].hull.L );
+		const grid = path.grid( n, Math.max( 9, L * 1.8 ), track.drag ? Math.max( 2, n ) : L > 7 ? 2 : 3 );
+		const remotes = [];
+		let k = 0;
+		for ( const [ i, r ] of m.racers.entries() ) {
+
+			if ( r.id === net.you || k >= this.ai.length ) continue;
+			const ai = this.ai[ k ++ ];
+			const vid = vidOf( r );
+			const asset = await buildCraftAsset( vid );
+			ai.setup( { id: vid, upgrades: defaultUpgrades(), livery: r.livery, name: r.name, number: r.number, skill: 0.5, asset } );
+			this._fitMask( ai, asset );
+			ai.place( grid[ i ], path );
+			ai.netReset();
+			ai.netId = r.id;
+			ai.eliminated = false;
+			ai.penalty = 0;
+			remotes.push( ai );
+
+		}
+
+		for ( let j = k; j < this.ai.length; j ++ ) this.ai[ j ].hide();
+		if ( this.net !== net ) {
+
+			// left while it loaded
+			this.endRace();
+			if ( this.menu ) this.menu.loading( false );
+			return;
+
+		}
+
+		// you on the grid
+		const b = this.app.boatCtl, slot = grid[ me ];
+		b.moored = false;
+		b.driven = true;
+		b.hold = true;
+		b.place( slot.x, slot.z, slot.yaw );
+		b.berth = { position: new Vector3( slot.x, 0, slot.z ), heading: slot.yaw };
+		const p = this.player;
+		Object.assign( p, { name: st.name || 'You', number: st.number, finished: false, finishTime: null, penalty: 0, lapTimes: [], lap: 0, nextGate: 1, gateLap: 0, lastGate: 0, wrongT: 0, missed: 0, misses: [], eliminated: false, elimPlace: 0, fuel: null, cond: 1, pits: 0, inPit: false, pitForgive: false, lastStop: 0 } );
+		const pr = path.project( slot.x, slot.z );
+		p.s = path.loop && pr.s > path.length / 2 ? pr.s - path.length : pr.s;
+		p.progress = p.s;
+		const laps = ! path.loop ? 1 : ( S.laps || track.laps );
+		this.race = {
+			ev: { id: 'online', name: 'Online race', track: S.track, class: m.cls, laps, prizes: [], reverse: !! S.reverse },
+			net: true, netSeq: m.seq, startAt: m.startAt, youId: net.you, clockOff: net.offset, sendT: 0,
+			path, track, format, laps, phase: 'intro', t: 0, time: 0, lapStart: 0,
+			racers: [ p, ...remotes ], results: null, quick: true, grid, finishAt: null, elimRound: 0, targets: null, endurance: null,
+		};
+		this.audio.setAI( remotes );
+		this.mode = 'race';
+		if ( this.menu ) {
+
+			this.menu.loading( false );
+			this.menu.hide();
+
+		}
+
+		if ( this.hud ) {
+
+			this.hud.startRace( this.race );
+			this.hud.flash( 'ONLINE RACE', 3200, 'lap', `${ n } racer${ n === 1 ? '' : 's' } · ${ track.name }${ S.reverse ? ' · reverse' : '' } · ${ laps } lap${ laps === 1 ? '' : 's' }` );
+
+		}
+
+		const head = path.at( 30 );
+		this._fly = {
+			a: new Vector3( head.x + head.nx * 25, 9, head.z + head.nz * 25 ),
+			b: new Vector3( slot.x - Math.sin( slot.yaw ) * 14, 3.2, slot.z - Math.cos( slot.yaw ) * 14 ),
+			look: new Vector3( slot.x, 0.8, slot.z ),
+		};
+		this.nitro = craftStats( id, st.craft( id ).upgrades ).bottle;
+		this.trimLevel = 0;
+		b.trimTarget = 0;
+		this.cam.init = false;
+		this.app.input.requestLock && this.app.input.requestLock();
+
+	}
+
+	_fitMask( r, asset ) {
+
+		if ( ! r.mask || ! asset.hullVolume ) return;
+		r.mask.mesh.geometry = asset.hullVolume;
+		asset.hullVolume.computeBoundingBox();
+		asset.hullVolume.computeBoundingSphere();
+		r.mask.box = asset.hullVolume.boundingBox.clone().expandByScalar( 0.05 );
+		r.mask.sphere = asset.hullVolume.boundingSphere;
+
+	}
+
+	// online: the flyover, the lights and the start on the server's clock, the same moment on every screen
+	netPhases( race ) {
+
+		const b = this.app.boatCtl;
+		if ( this.net ) race.clockOff = this.net.offset;
+		const tt = ( Date.now() + race.clockOff - race.startAt ) / 1000;
+		if ( race.phase === 'intro' ) {
+
+			b.hold = true;
+			race.t = tt + 6.2; // (the flyover's 3.2 s end as the lights come on)
+			if ( tt >= - 3 ) {
+
+				race.phase = 'countdown';
+				this._lights = 4;
+
+			}
+
+		}
+
+		if ( race.phase === 'countdown' ) {
+
+			b.hold = true;
+			const left = Math.ceil( - tt );
+			if ( left !== this._lights && left >= 1 && left <= 3 ) {
+
+				this._lights = left;
+				this.audio.countdown( left );
+				if ( this.hud ) this.hud.flash( String( left ), 900, 'count' );
+
+			}
+
+			if ( tt >= 0 ) {
+
+				race.phase = 'go';
+				race.lapStart = 0;
+				this.audio.countdown( 0 );
+				if ( this.hud ) this.hud.flash( 'GO!', 1100, 'go' );
+
+			}
+
+		}
+
+		if ( race.phase === 'go' || race.phase === 'done' ) {
+
+			race.time = Math.max( race.time, tt );
+			b.hold = false;
+
+		}
+
+	}
+
+	// where you are, NET_HZ times a second, for the others' screens
+	netSend( race, dt ) {
+
+		if ( ! this.net || ( race.phase !== 'go' && race.phase !== 'done' ) ) return;
+		race.sendT -= dt;
+		if ( race.sendT > 0 ) return;
+		race.sendT = 1 / NET_HZ;
+		const b = this.app.boatCtl, p = this.player, r2 = ( v, k = 100 ) => Math.round( v * k ) / k;
+		this.net.send( {
+			t: 'st', rt: r2( race.time, 1000 ), x: r2( b.position.x ), z: r2( b.position.z ), yaw: r2( b.getYaw(), 1000 ), u: r2( Math.max( 0, b.forwardSpeed ) ),
+			thr: r2( b.hold ? 0 : b.throttle ), str: r2( ( this.ctl && this.ctl.steer ) || 0 ), rpm: r2( b.rpm || 0.15 ), prog: r2( p.progress, 10 ), lap: p.gateLap, boost: b.boost > 0 ? 1 : 0,
+		} );
+
+	}
+
+	// the results of an online race: the server's order (or, the connection lost, the order here)
+	finishNetRace( race, res ) {
+
+		if ( race.results ) return;
+		const p = this.player, st = this.state;
+		let order;
+		if ( res ) {
+
+			order = res.order.map( ( o ) => ( {
+				name: o.id === race.youId ? ( st.name || 'You' ) : o.name, number: o.number, craft: o.craft, time: o.time, penalty: o.penalty || 0,
+				best: o.best, dnf: o.dnf, gone: o.gone, isPlayer: o.id === race.youId,
+			} ) );
+
+		} else {
+
+			const cur = ( race.order || race.racers ).filter( ( r ) => r.isPlayer || ( r.active && r.remote ) );
+			order = cur.map( ( r ) => ( {
+				name: r.isPlayer ? ( st.name || 'You' ) : r.name, number: r.number, craft: r.isPlayer ? this._craftId : r.id,
+				time: r.finished ? r.finishTime : null, penalty: r.penalty || 0, best: null, dnf: ! r.finished, isPlayer: !! r.isPlayer,
+			} ) );
+
+		}
+
+		const field = res ? res.field : order.length;
+		const mine = order.findIndex( ( o ) => o.isPlayer );
+		const place = mine + 1;
+		const dnf = mine < 0 || order[ mine ].dnf;
+		const prize = res && ! dnf ? netPrize( race.ev.class, place, field ) : 0;
+		st.recordNetRace( { place, field, prize, dnf } );
+		race.results = {
+			net: true, order, place, field, prize, dnf, lost: ! res, track: race.track.name, laps: race.laps,
+			bestLap: p.lapTimes.length ? Math.min( ...p.lapTimes ) : null, time: p.finished ? p.finishTime + p.penalty : null,
+		};
+		race.phase = 'done';
+		this.paused = false;
+		if ( this.menu ) this.menu.show( 'netresults', race.results );
+		if ( document.pointerLockElement && document.exitPointerLock ) document.exitPointerLock();
+		// (earnings count on the online leaderboard)
+		if ( prize && this.board.joined ) this.board.submit().catch( () => {} );
+
+	}
+
+	// leave an online race for the room's lobby (counted as not finishing)
+	netRetire() {
+
+		if ( this.net ) this.net.send( { t: 'retire' } );
+		this.toMenu();
+		if ( this.menu ) this.menu.show( this.net ? 'netlobby' : 'online' );
+
+	}
+
+	// after an online race's results: back to the room's lobby (or the online menu if the room's gone)
+	netBackToRoom() {
+
+		this.toMenu();
+		if ( this.menu ) this.menu.show( this.net ? 'netlobby' : 'online' );
+
+	}
+
 	// the camera, after the physics (App calls this instead of the walker's camera)
 	updateCamera( dt ) {
 
@@ -1233,6 +1625,19 @@ export class RaceGame {
 		return Math.max( 0, this.app.boatCtl.forwardSpeed ) / MPH;
 
 	}
+
+}
+
+// an online race's prize: a share of the class's typical winner's purse, by place and by how many raced
+// (cash only; nothing for racing alone)
+export function netPrize( cls, place, field ) {
+
+	if ( field < 2 || place < 1 || place > field ) return 0;
+	const firsts = EVENTS.filter( ( e ) => e.class === cls ).map( ( e ) => e.prizes[ 0 ] ).sort( ( a, b ) => a - b );
+	const base = firsts.length ? firsts[ Math.floor( firsts.length / 2 ) ] * 0.5 : 2000;
+	const share = ( field - place ) / ( field - 1 );
+	const size = Math.min( 1, 0.4 + 0.15 * ( field - 1 ) );
+	return Math.round( base * share * size / 50 ) * 50;
 
 }
 

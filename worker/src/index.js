@@ -11,8 +11,20 @@
 //   GET  /v1/laps?track=<track:class>&limit=25&me=<id>   the fastest laps on one course and class
 //   GET  /v1/tracks    the courses with lap times posted
 //
+// Online racing (room.js, room-core.js: Durable Objects):
+//   POST /v1/mp/quick  { cls }            -> { code }  a public room of that class to join (a new one if none)
+//   POST /v1/mp/create { cls, public }    -> { code }  a new room (private rooms are joined by their code)
+//   GET  /v1/mp/rooms?cls=                -> { rooms }  public rooms with players in them
+//   GET  /v1/mp/room/<CODE>/info          -> { room }   a room's class, players and state
+//   GET  /v1/mp/room/<CODE>  (WebSocket)  the room: hello, then the lobby and the races (room-core.js)
+//
 // The game is a browser game that keeps its own save, so the numbers are the game's word: they are
 // checked for sense (ranges, wins <= races, lap times, a name filter, a rate limit), not proven.
+
+import { RaceRoom, Lobby } from './room.js';
+import { CLASSES } from './room-core.js';
+
+export { RaceRoom, Lobby };
 
 const ORIGINS = [ 'https://wakesplash.camberdad.com' ];
 const DEV = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
@@ -207,6 +219,61 @@ async function laps( url, env ) {
 
 }
 
+// ---------------------------------------------------------------- online racing
+
+const CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0 / O, 1 / I
+const CODE_RE = /^[A-HJ-NP-Z2-9]{5}$/;
+
+function newCode() {
+
+	const b = crypto.getRandomValues( new Uint8Array( 5 ) );
+	return [ ...b ].map( ( x ) => CODE_CH[ x % CODE_CH.length ] ).join( '' );
+
+}
+
+async function body( req ) {
+
+	const text = await req.text();
+	if ( text.length > 1024 ) fail( 413, 'too big' );
+	try {
+
+		return JSON.parse( text || '{}' );
+
+	} catch {
+
+		fail( 400, 'bad json' );
+
+	}
+
+}
+
+const roomStub = ( env, code ) => env.ROOMS.get( env.ROOMS.idFromName( code ) );
+const lobby = ( env ) => env.LOBBY.get( env.LOBBY.idFromName( 'lobby' ) );
+
+async function mpCreate( env, cls, isPublic ) {
+
+	if ( ! CLASSES.includes( cls ) ) fail( 400, 'bad class' );
+	for ( let i = 0; i < 6; i ++ ) {
+
+		const code = newCode();
+		const r = await roomStub( env, code ).fetch( 'https://room/init', { method: 'POST', body: JSON.stringify( { code, cls, public: isPublic } ) } );
+		if ( r.ok ) return { code, cls, public: isPublic };
+
+	}
+
+	fail( 503, 'no room free, try again' );
+
+}
+
+async function mpQuick( env, cls ) {
+
+	if ( ! CLASSES.includes( cls ) ) fail( 400, 'bad class' );
+	const r = await ( await lobby( env ).fetch( `https://lobby/quick?cls=${ cls }` ) ).json();
+	if ( r.code ) return { code: r.code, cls, public: true, joined: true };
+	return mpCreate( env, cls, true );
+
+}
+
 async function tracks( env ) {
 
 	const { results } = await env.DB.prepare( 'SELECT track, COUNT(*) AS n, MIN( time ) AS best FROM laps GROUP BY track ORDER BY n DESC' ).all();
@@ -232,6 +299,48 @@ export default {
 
 			const p = url.pathname;
 			if ( p === '/v1/submit' && req.method === 'POST' ) return json( await submit( req, env ), 200, cors );
+			// online racing
+			if ( p.startsWith( '/v1/mp/' ) ) {
+
+				if ( p === '/v1/mp/quick' && req.method === 'POST' ) return json( await mpQuick( env, ( await body( req ) ).cls ), 200, cors );
+				if ( p === '/v1/mp/create' && req.method === 'POST' ) {
+
+					const b = await body( req );
+					return json( await mpCreate( env, b.cls, !! b.public ), 200, cors );
+
+				}
+
+				if ( p === '/v1/mp/rooms' && req.method === 'GET' ) {
+
+					const cls = url.searchParams.get( 'cls' ) || '';
+					const r = await lobby( env ).fetch( `https://lobby/list?cls=${ CLASSES.includes( cls ) ? cls : '' }` );
+					return json( await r.json(), 200, cors );
+
+				}
+
+				const m = p.match( /^\/v1\/mp\/room\/([A-Za-z0-9]{5})(\/info)?$/ );
+				if ( m && req.method === 'GET' ) {
+
+					const code = m[ 1 ].toUpperCase();
+					if ( ! CODE_RE.test( code ) ) fail( 404, 'No room with that code' );
+					if ( m[ 2 ] ) {
+
+						const r = await roomStub( env, code ).fetch( 'https://room/info' );
+						return json( await r.json(), r.status, cors );
+
+					}
+
+					// a browser on another site can't open the room (scripts elsewhere send no Origin)
+					if ( origin && ! ORIGINS.includes( origin ) && ! DEV.test( origin ) ) fail( 403, 'not from here' );
+					if ( req.headers.get( 'Upgrade' ) !== 'websocket' ) fail( 426, 'expected a websocket' );
+					return roomStub( env, code ).fetch( req );
+
+				}
+
+				fail( 404, 'not found' );
+
+			}
+
 			if ( req.method === 'GET' ) {
 
 				if ( p === '/v1/top' ) return json( await top( url, env ), 200, cors, url.searchParams.get( 'me' ) ? 0 : 15 );

@@ -87,6 +87,7 @@ export class RaceState {
 		this.sponsorsDone = {};
 		this.trophies = {};
 		this.deliveries = { done: 0, failed: 0, earned: 0, best: 0, km: 0 };
+		this.net = { races: 0, wins: 0, podiums: 0, earned: 0 }; // online races
 
 	}
 
@@ -172,6 +173,7 @@ export class RaceState {
 		this.sponsorsDone = d.sponsorsDone || {};
 		this.trophies = d.trophies || {};
 		this.deliveries = { ...this.deliveries, ...( d.deliveries || {} ) };
+		this.net = { ...this.net, ...( d.net || {} ) };
 		return this;
 
 	}
@@ -184,7 +186,7 @@ export class RaceState {
 			history: this.history, rating: this.rating, peakRating: this.peakRating, settings: this.settings,
 			created: this.created, lastSaved: this.lastSaved, online: this.online,
 			series: this.series, sponsor: this.sponsor, sponsorsDone: this.sponsorsDone, trophies: this.trophies,
-			deliveries: this.deliveries,
+			deliveries: this.deliveries, net: this.net,
 		};
 
 	}
@@ -545,6 +547,20 @@ export class RaceState {
 		} else d.failed ++;
 
 		d.km += km;
+		this.save();
+
+	}
+
+	// an online race: the prize (cash only: online races leave the career's reputation and rating alone)
+	recordNetRace( { place, field, prize = 0, dnf = false } ) {
+
+		const n = this.net;
+		n.races ++;
+		if ( ! dnf && place === 1 && field > 1 ) n.wins ++;
+		if ( ! dnf && place <= 3 && field > 1 ) n.podiums ++;
+		n.earned += prize;
+		this.money += prize;
+		this.stats.earned += prize;
 		this.save();
 
 	}

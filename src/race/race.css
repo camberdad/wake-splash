@@ -505,3 +505,45 @@ div.ws-warn span { font: 600 14px var(--ws-cond); letter-spacing: 0.1em; }
 
 /* the home menu over free ride: the way back to the water */
 .ws-nav .go { border-left: 3px solid #4dff9a; background: linear-gradient( 90deg, rgba(77, 255, 154, 0.22), rgba(77, 255, 154, 0.05) ); }
+
+/* online racing */
+.ws-nav .online { border-left: 3px solid #ff5aa8; }
+.ws-tag.live { background: rgba(255, 90, 168, 0.2); color: #ff7ab8; }
+.ws-net-intro p { margin: 6px 0 10px; color: #c8d6e8; font-size: 13px; line-height: 1.45; }
+.ws-net-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 12px; }
+.ws-net-go { display: flex; flex-direction: column; gap: 10px; }
+.ws-net-join { display: flex; align-items: center; gap: 10px; margin-top: 4px; color: #9fb3c8; font-size: 13px; }
+.ws-input.ws-code { width: 110px; text-align: center; font-size: 20px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 800; }
+.ws-net-room { display: grid; grid-template-columns: 64px 1.1fr 50px 1.4fr 1fr auto; gap: 8px; align-items: center; padding: 8px 4px; border-top: 1px solid rgba(255,255,255,0.07); font-size: 13px; }
+.ws-net-room .c { font-weight: 800; letter-spacing: 0.12em; }
+.ws-net-room i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.ws-net-room.no { opacity: 0.5; }
+.ws-net-room em, .ws-net-p em { font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: #9fb3c8; }
+.ws-net-top { display: flex; gap: 22px; align-items: center; }
+.ws-net-code { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-right: 22px; border-right: 1px solid rgba(255,255,255,0.1); }
+.ws-net-code span, .ws-net-code small { color: #9fb3c8; font-size: 12px; }
+.ws-net-code b { font-size: 40px; letter-spacing: 0.16em; line-height: 1; color: #fff; }
+.ws-net-info { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.ws-net-info b { font-size: 20px; }
+.ws-net-info p { margin: 4px 0 0; color: #c8d6e8; }
+.ws-net-p { display: grid; grid-template-columns: 34px 1fr 1fr auto; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid rgba(255,255,255,0.07); }
+.ws-net-p.me b { color: #7fe3ff; }
+.ws-net-p .n { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 26px; border-radius: 6px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; }
+.ws-net-p em.ok { color: #4dff9a; }
+.ws-net-p em.host { color: #ffc94a; }
+.ws-net-p em.wait { color: #8a9bb0; }
+.ws-net-side { display: flex; flex-direction: column; gap: 10px; }
+.ws-net-side .ws-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-select { padding: 9px 10px; border-radius: 10px; background: rgba(10, 20, 34, 0.8); color: #fff; border: 1px solid rgba(255,255,255,0.18); font: inherit; }
+.ws-net-laps { display: flex; gap: 8px; align-items: center; }
+.ws-net-laps span { min-width: 70px; text-align: center; }
+@media (max-width: 900px) {
+	.ws-net-grid { grid-template-columns: 1fr; }
+	.ws-net-top { flex-direction: column; align-items: flex-start; }
+	.ws-net-code { border-right: 0; padding-right: 0; }
+	.ws-net-room { grid-template-columns: 60px 1fr 44px auto; }
+	.ws-net-room span:nth-child(4), .ws-net-room .h { display: none; }
+}
+.ws-screen > .ws-net-intro, .ws-screen > .ws-net-top { position: static; width: auto; margin-top: 12px; }
+.ws-net-grid .ws-card { width: auto; }
+.ws-net-grid { min-height: 0; overflow-y: auto; padding-bottom: 20px; }

@@ -6,7 +6,8 @@ import { DOCKS, DOCK_BY_ID, makeOffers, fmtTime } from './Deliveries.js';
 import { cleanName } from './Leaderboard.js';
 import { CoursePath } from './Course.js';
 import { UPGRADES, UPGRADE_ORDER, craftStats, statBars, upgradeAllowed } from './Upgrades.js';
-import { fmt, ordinal } from './RaceGame.js';
+import { fmt, ordinal, netPrize } from './RaceGame.js';
+import { mpQuick, mpCreate, mpRooms, mpInfo, cleanCode, netApi } from './Net.js';
 import { VERSION } from '../version.js';
 
 // The menus over the live 3D scene (your craft turning in the showroom behind them):
@@ -22,6 +23,9 @@ import { VERSION } from '../version.js';
 //   jobs      the optional delivery side jobs: the docks, offers, your delivery stats
 //   pause     resume, restart, quit (in a race / free ride), abandon a delivery
 //   results   the finishing order, times, your prize
+//   online    online racing: a quick race, a private room, a room by its code, the open rooms
+//   netlobby  a room: who's in it, their craft, ready; the host picks the course and starts
+//   netresults an online race's order and your prize
 
 const h = ( tag, cls, html ) => {
 
@@ -164,6 +168,7 @@ export class RaceMenu {
 		nav.append(
 			this.btn( '<b>Career</b><span>Race round the island: regions, championships, sponsors</span>', 'big primary', () => this.show( 'events' ) ),
 			this.btn( '<b>Side Jobs <i class="ws-tag">Career option</i></b><span>Optional deliveries round the island for extra cash</span>', 'big career-extra', () => this.show( 'jobs' ) ),
+			this.btn( '<b>Online Race <i class="ws-tag live">Live</i></b><span>Race other players: a quick race, or a room with a code</span>', 'big online', () => this.show( g.net ? 'netlobby' : 'online' ) ),
 			this.btn( '<b>Garage</b><span>Upgrade and paint your craft</span>', 'big', () => {
 
 				this.garageId = st.selected;
@@ -1571,7 +1576,8 @@ export class RaceMenu {
 		const box = h( 'div', 'ws-pause ws-glass' );
 		box.append( h( 'h2', '', 'Paused' ) );
 		box.append( this.btn( 'Resume', 'primary big', () => g.togglePause( false ) ) );
-		if ( g.race ) box.append( this.btn( 'Restart race', 'big', () => {
+		if ( g.race && g.race.net ) box.append( h( 'p', 'ws-note', 'Online: the race carries on while you’re here.' ) );
+		if ( g.race && ! g.race.net ) box.append( this.btn( 'Restart race', 'big', () => {
 
 			g.paused = false;
 			g.restartRace();
@@ -1596,8 +1602,258 @@ export class RaceMenu {
 			this.show( 'pause' );
 
 		} ) );
-		box.append( this.btn( g.race ? 'Retire to the menu' : 'Back to the menu', 'big ghost', () => g.toMenu() ) );
+		if ( g.race && g.race.net ) box.append( this.btn( 'Leave the race (back to the room)', 'big ghost', () => g.netRetire() ) );
+		else box.append( this.btn( g.race ? 'Retire to the menu' : 'Back to the menu', 'big ghost', () => g.toMenu() ) );
 		box.append( h( 'div', 'ws-help', '<span><kbd>W</kbd><kbd>S</kbd> throttle · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>Shift</kbd> nitrous · <kbd>Q</kbd><kbd>E</kbd> trim · <kbd>C</kbd> camera · <kbd>R</kbd> reset</span>' ) );
+		el.append( box );
+
+	}
+
+	// ---------------------------------------------------------------- online racing
+
+	// find or make a room (fn resolves { code, cls }), join it, show its lobby
+	async netGo( fn, label ) {
+
+		const g = this.game;
+		this.loading( true, label );
+		try {
+
+			const r = await fn();
+			await g.netJoin( r.code, r.cls );
+			this.loading( false );
+			this.show( 'netlobby' );
+
+		} catch ( e ) {
+
+			this.loading( false );
+			this.toast( e.message );
+
+		}
+
+	}
+
+	screen_online( el ) {
+
+		const st = this.state, g = this.game;
+		if ( g.net ) return this.show( 'netlobby' );
+		const head = h( 'div', 'ws-head' );
+		head.append( this.back(), h( 'h2', '', 'Online Race' ) );
+		el.append( head );
+		const N = st.net;
+		const intro = h( 'div', 'ws-card ws-glass ws-net-intro' );
+		intro.innerHTML = `<div class="ws-card-kicker">Race other players · up to 8 a race</div>
+			<p>Everyone races a craft of the room's class, with their own upgrades and paint. The host picks the course and starts when everyone's ready. Prize money for beating the others (no reputation or rating: those are the career's). Craft pass through each other online, so nobody gets rammed by lag.</p>
+			<div class="ws-ev-money"><span>Racing as <b>${ esc( st.name ) } #${ st.number }</b></span><span>Online races <b>${ N.races }</b></span><span>Wins <b>${ N.wins }</b></span><span>Won <b>${ money( N.earned ) }</b></span></div>`;
+		el.append( intro );
+		// the class: one you own a craft in
+		const owned = Object.keys( CLASSES ).filter( ( c ) => g.netCraftFor( c ) );
+		if ( ! owned.includes( this.netClass ) ) this.netClass = VEHICLES[ st.selected ] && owned.includes( VEHICLES[ st.selected ].class ) ? VEHICLES[ st.selected ].class : owned[ 0 ];
+		const cls = this.netClass;
+		const tabs = h( 'div', 'ws-tabs' );
+		for ( const c of owned ) tabs.append( this.btn( `<i style="background:${ CLASSES[ c ].color }"></i>${ CLASSES[ c ].name }`, 'tab' + ( c === cls ? ' on' : '' ), () => {
+
+			this.netClass = c;
+			this.show( 'online' );
+
+		} ) );
+		el.append( tabs );
+		const body = h( 'div', 'ws-net-grid' );
+		const go = h( 'div', 'ws-card ws-glass ws-net-go' );
+		const craft = VEHICLES[ g.netCraftFor( cls ) ];
+		go.innerHTML = `<div class="ws-card-kicker">${ CLASSES[ cls ].name } · in your ${ esc( craft.name ) }</div>`;
+		go.append(
+			this.btn( '<b>Quick race</b><span>Join an open room of this class, or open one for others to join</span>', 'big primary', () => this.netGo( () => mpQuick( cls ), 'Finding a race…' ) ),
+			this.btn( '<b>Private room</b><span>A room only people with its code can join: share the code with friends</span>', 'big', () => this.netGo( () => mpCreate( cls, false ), 'Opening a room…' ) ),
+		);
+		const join = h( 'div', 'ws-net-join' );
+		const inp = h( 'input', 'ws-input ws-code' );
+		inp.placeholder = 'CODE';
+		inp.maxLength = 5;
+		inp.autocomplete = 'off';
+		inp.spellcheck = false;
+		inp.addEventListener( 'input', () => {
+
+			inp.value = cleanCode( inp.value );
+
+		} );
+		const doJoin = () => {
+
+			const code = cleanCode( inp.value );
+			if ( code.length !== 5 ) return this.toast( 'A room code has 5 letters and numbers' );
+			this.netGo( async () => ( { code, cls: ( await mpInfo( code ) ).room.cls } ), `Joining room ${ code }…` );
+
+		};
+
+		inp.addEventListener( 'keydown', ( e ) => {
+
+			if ( e.key === 'Enter' ) doJoin();
+
+		} );
+		join.append( h( 'span', '', 'Got a code?' ), inp, this.btn( 'Join', 'chip', doJoin ) );
+		go.append( join );
+		body.append( go );
+		// the open rooms
+		const list = h( 'div', 'ws-card ws-glass ws-net-rooms' );
+		list.innerHTML = '<div class="ws-card-kicker">Open rooms</div><p class="ws-note">Looking…</p>';
+		body.append( list );
+		el.append( body );
+		mpRooms().then( ( r ) => {
+
+			if ( this.screen !== 'online' ) return;
+			list.innerHTML = '<div class="ws-card-kicker">Open rooms</div>';
+			const rooms = r.rooms || [];
+			if ( ! rooms.length ) list.append( h( 'p', 'ws-note', 'No open rooms right now. Start a quick race and others can join you.' ) );
+			for ( const x of rooms ) {
+
+				const can = !! g.netCraftFor( x.cls );
+				const row = h( 'div', 'ws-net-room' + ( can ? '' : ' no' ), `<span class="c">${ x.code }</span><span><i style="background:${ CLASSES[ x.cls ] ? CLASSES[ x.cls ].color : '#888' }"></i>${ CLASSES[ x.cls ] ? CLASSES[ x.cls ].name : x.cls }</span><span>${ x.players } / ${ x.max }</span><span>${ x.state === 'racing' ? 'Racing' : x.track && TRACKS[ x.track ] ? esc( TRACKS[ x.track ].name ) : 'In the lobby' }</span><span class="h">${ x.host ? esc( x.host ) : '' }</span>` );
+				row.append( can && x.players < x.max ? this.btn( 'Join', 'chip', () => this.netGo( async () => x, `Joining room ${ x.code }…` ) ) : h( 'em', '', can ? 'Full' : `Needs a ${ CLASSES[ x.cls ] ? CLASSES[ x.cls ].name : '' }` ) );
+				list.append( row );
+
+			}
+
+		} ).catch( ( e ) => {
+
+			if ( this.screen === 'online' ) list.innerHTML = `<div class="ws-card-kicker">Open rooms</div><p class="ws-note">${ esc( e.message ) }</p>`;
+
+		} );
+		void netApi;
+
+	}
+
+	screen_netlobby( el ) {
+
+		const st = this.state, g = this.game, net = g.net;
+		if ( ! net || ! net.room ) return this.show( 'online' );
+		const R = net.room, me = net.me() || {}, host = net.isHost;
+		const hostP = R.players.find( ( p ) => p.id === R.host );
+		// the host's first visit: a course to start from
+		if ( host && R.state === 'lobby' && ! R.settings.track && this._netAuto !== R.code ) {
+
+			this._netAuto = R.code;
+			net.send( { t: 'set', track: 'bay', laps: TRACKS.bay.laps } );
+
+		}
+
+		const head = h( 'div', 'ws-head' );
+		head.append( this.btn( '‹ Leave room', 'back', () => {
+
+			g.netLeave();
+			this.show( 'online' );
+
+		} ), h( 'h2', '', `Room ${ R.code }` ) );
+		el.append( head );
+		const top = h( 'div', 'ws-card ws-glass ws-net-top' );
+		const T = R.settings.track && TRACKS[ R.settings.track ];
+		const status = R.state === 'racing' ? ( me.racing && ! g.race ? 'You left the race: you’ll be on the grid for the next one when it ends.' : me.racing ? 'The race is starting…' : 'A race is on: you’ll be on the grid for the next one.' )
+			: host ? ( R.players.length > 1 ? 'You’re the host: pick the course, then start when everyone’s ready.' : 'You’re the host. Share the code, or start on your own.' )
+				: `Waiting for ${ hostP ? esc( hostP.name ) : 'the host' } to start${ me.ready ? '' : ' · say you’re ready' }.`;
+		top.innerHTML = `<div class="ws-net-code"><span>Room code</span><b>${ R.code }</b><small>${ R.public ? 'Open: anyone can join from the list' : 'Private: share the code' }</small></div>
+			<div class="ws-net-info"><span class="ws-tag" style="background:${ CLASSES[ R.cls ].color }33;color:${ CLASSES[ R.cls ].color }">${ CLASSES[ R.cls ].name }</span>
+			<b>${ T ? esc( T.name ) : 'No course yet' }</b><span>${ T ? ( T.loop === false ? 'Sprint, one run' : `${ R.settings.laps || T.laps } lap${ ( R.settings.laps || T.laps ) === 1 ? '' : 's' }${ R.settings.reverse ? ' · reverse' : '' }` ) : '' }</span><p>${ status }</p></div>`;
+		const copy = this.btn( 'Copy code', 'chip', () => {
+
+			if ( navigator.clipboard ) navigator.clipboard.writeText( R.code ).then( () => this.toast( `Copied ${ R.code }` ), () => this.toast( R.code ) );
+
+		} );
+		top.querySelector( '.ws-net-code' ).append( copy );
+		el.append( top );
+		const body = h( 'div', 'ws-net-grid' );
+		// the racers
+		const ppl = h( 'div', 'ws-card ws-glass ws-net-players' );
+		ppl.innerHTML = `<div class="ws-card-kicker">Racers · ${ R.players.length } / ${ R.max }</div>` + R.players.map( ( p ) => {
+
+			const v = VEHICLES[ p.craft ];
+			const tag = p.id === R.host ? '<em class="host">HOST</em>' : R.state === 'racing' ? ( p.racing ? '<em>RACING</em>' : '<em class="wait">NEXT RACE</em>' ) : p.ready ? '<em class="ok">READY</em>' : '<em class="wait">NOT READY</em>';
+			return `<div class="ws-net-p${ p.id === net.you ? ' me' : '' }"><span class="n" style="background:${ hex( p.livery ? p.livery.b : 0x1060d0 ) }">${ p.number }</span><b>${ esc( p.name ) }${ p.id === net.you ? ' (you)' : '' }</b><span>${ v ? esc( v.name ) : '' }</span>${ tag }</div>`;
+
+		} ).join( '' );
+		body.append( ppl );
+		// you: your craft, ready; the host: the course and the start
+		const side = h( 'div', 'ws-card ws-glass ws-net-side' );
+		side.append( h( 'div', 'ws-card-kicker', 'Your craft' ) );
+		const crafts = h( 'div', 'ws-strip' );
+		for ( const id of VEHICLE_ORDER.filter( ( v ) => VEHICLES[ v ].class === R.cls && st.owns( v ) ) ) crafts.append( this.btn( `<b>${ VEHICLES[ id ].name }</b>`, 'chip wide' + ( id === st.selected ? ' on' : '' ), () => {
+
+			if ( R.state === 'racing' && me.racing ) return;
+			g.netSetCraft( id );
+
+		} ) );
+		side.append( crafts );
+		if ( host && R.state === 'lobby' ) {
+
+			side.append( h( 'div', 'ws-card-kicker', 'Course' ) );
+			const sel = h( 'select', 'ws-select' );
+			for ( const [ id, t ] of Object.entries( TRACKS ) ) {
+
+				const o = h( 'option', '', `${ t.name }${ t.loop === false ? ' (sprint)' : '' }` );
+				o.value = id;
+				if ( id === R.settings.track ) o.selected = true;
+				sel.append( o );
+
+			}
+
+			sel.addEventListener( 'change', () => net.send( { t: 'set', track: sel.value, laps: TRACKS[ sel.value ].laps, reverse: false } ) );
+			side.append( sel );
+			if ( T && T.loop !== false ) {
+
+				const laps = R.settings.laps || T.laps;
+				const row = h( 'div', 'ws-net-laps' );
+				row.append(
+					this.btn( '−', 'chip', () => laps > 1 && net.send( { t: 'set', laps: laps - 1 } ) ),
+					h( 'span', '', `<b>${ laps }</b> lap${ laps === 1 ? '' : 's' }` ),
+					this.btn( '+', 'chip', () => laps < 10 && net.send( { t: 'set', laps: laps + 1 } ) ),
+					this.btn( R.settings.reverse ? 'Reverse ✓' : 'Reverse', 'chip' + ( R.settings.reverse ? ' on' : '' ), () => net.send( { t: 'set', reverse: ! R.settings.reverse } ) ),
+				);
+				side.append( row );
+
+			}
+
+			side.append( this.btn( R.public ? 'Open room · make private' : 'Private room · open to all', 'chip', () => net.send( { t: 'set', public: ! R.public } ) ) );
+			const waiting = R.players.filter( ( p ) => p.id !== net.you && ! p.ready );
+			side.append( this.btn( waiting.length ? `Start · waiting for ${ waiting.length }` : 'Start the race', 'big primary' + ( waiting.length ? ' poor' : '' ), () => net.send( { t: 'start' } ) ) );
+
+		} else if ( R.state === 'lobby' ) side.append( this.btn( me.ready ? 'Ready ✓ (tap to wait)' : 'I’m ready', 'big ' + ( me.ready ? '' : 'primary' ), () => net.send( { t: 'ready', on: ! me.ready } ) ) );
+		const lens = this._trackLen || ( this._trackLen = {} );
+		if ( T && ! lens[ R.settings.track ] ) lens[ R.settings.track ] = new CoursePath( T, g.app.terrainData ).length;
+		const T2 = T ? lens[ R.settings.track ] : 0;
+		if ( T ) side.append( h( 'p', 'ws-note', `${ esc( T.blurb || '' ) } ${ ( T2 / 1000 ).toFixed( 1 ) } km a lap. Win here: up to ${ money( netPrize( R.cls, 1, Math.max( 2, R.players.length ) ) ) } with ${ Math.max( 2, R.players.length ) } racing.` ) );
+		body.append( side );
+		el.append( body );
+
+	}
+
+	screen_netresults( el, R ) {
+
+		const g = this.game;
+		const box = h( 'div', 'ws-results ws-glass' );
+		box.append( h( 'div', 'ws-res-kicker', `Online race · ${ esc( R.track ) }${ R.field > 1 ? ` · ${ R.field } racers` : '' }` ) );
+		box.append( h( 'h2', 'ws-res-title', R.dnf ? 'Did not finish' : R.field < 2 ? 'Finished' : R.place === 1 ? 'You win!' : `${ ordinal( R.place ) } place` ) );
+		if ( R.lost ) box.append( h( 'p', 'ws-note', 'Lost the connection to the room: this is the order as it stood here, and no prize.' ) );
+		const lead = R.order.find( ( o ) => ! o.dnf );
+		const table = h( 'div', 'ws-res-table' );
+		R.order.forEach( ( r, i ) => {
+
+			const t = r.time !== null && r.time !== undefined ? r.time + ( r.penalty || 0 ) : null;
+			const gap = r.dnf ? ( r.gone ? 'Left' : 'DNF' ) : r === lead ? fmt( t ) : `+${ ( t - lead.time - ( lead.penalty || 0 ) ).toFixed( 2 ) }`;
+			const v = VEHICLES[ r.craft ];
+			table.append( h( 'div', 'ws-res-row' + ( r.isPlayer ? ' me' : '' ), `<span class="p">${ i + 1 }</span><span class="n">${ r.number }</span><span class="nm">${ esc( r.name ) }</span><span class="v">${ v ? v.name : '' }</span><span class="t">${ gap }${ r.penalty ? ` <small>+${ r.penalty }s</small>` : '' }</span>` ) );
+
+		} );
+		box.append( table );
+		const sum = h( 'div', 'ws-res-sum' );
+		sum.innerHTML = `<span>Prize <b>${ money( R.prize ) }</b></span><span>Best lap <b>${ fmt( R.bestLap ) }</b></span><span>Online wins <b>${ this.state.net.wins }</b></span>`;
+		box.append( sum );
+		const act = h( 'div', 'ws-res-act' );
+		if ( g.net ) act.append( this.btn( 'Back to the room', 'primary', () => g.netBackToRoom() ) );
+		act.append( this.btn( g.net ? 'Leave the room' : 'Continue', g.net ? 'ghost' : 'primary', () => {
+
+			g.netLeave();
+			g.toMenu();
+			this.show( 'online' );
+
+		} ) );
+		box.append( act );
 		el.append( box );
 
 	}

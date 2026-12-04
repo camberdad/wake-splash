@@ -72,7 +72,15 @@ pushing water: stay on the throttle through a turn.
   water and take it for a free test ride before you buy.
 - **Garage:** six upgrade lines per craft (engine, turbo, propulsion, hull & handling, steering, nitrous), and a
   paint shop (four colours, six graphics styles, gloss / metal flake / satin, your race number).
-- **Free ride:** take any craft you own anywhere on the water.
+- **Online races** (`src/race/Net.js`, `worker/src/room.js`): race up to seven other players. A quick race
+  joins an open room of your craft's class (or opens one), a private room is joined by its five-letter code,
+  and open rooms are listed to join. The host picks the course, laps and direction and starts once everyone
+  is ready; the lights go out on the server's clock on every screen at once. Each game drives its own craft
+  and sends where it is eight times a second; the others' craft are shown a moment in the past, blended
+  between reports, and pass through each other (no ramming by lag). Prize money by place and field size;
+  no reputation or rating (those stay the career's).
+- **Free ride:** take any craft you own anywhere on the water. **Tab** (or a gamepad's Back) brings up the
+  home menu over the water without leaving your spot; back on the water puts you where you were.
 - **Career stats:** a skill rating (it rises when you beat strong fields), results by class, lap records and
   recent races. The career saves in the browser after every race, with a backup copy; Settings can copy
   it as a save code to carry it to another browser or device.
@@ -130,6 +138,7 @@ your sponsor's colours.
 | Race flow, camera, HUD, menus, audio, save | `src/race/RaceGame.js`, `RaceCamera.js`, `RaceHUD.js`, `RaceMenu.js`, `RaceAudio.js`, `RaceState.js` |
 | Engine voices (granular recordings + synth layers, turbo, blow-off) | `src/race/EngineSound.js`; the loops are rebuilt by `tools/audio/build-engine.mjs` |
 | Online leaderboard: the client, and the Cloudflare Worker + D1 database | `src/race/Leaderboard.js`, `worker/` |
+| Online races: the client (rooms, clock, sending and showing positions) and the race rooms (Durable Objects) | `src/race/Net.js`, `worker/src/room.js`, `worker/src/room-core.js`; a test racer: `tools/race/netbot.mjs` |
 | The world (ocean, sky, island, wake, spray, post) | everything else, from Water Wars |
 
 Tests (no GPU): `npm test` builds every craft, runs flat-water trials of each one's physics (top speed, 0–30
@@ -172,6 +181,12 @@ An existing database from before v1.6 needs the new columns first (then deploy t
 ```
 npx wrangler d1 execute wakesplash-leaderboard --remote --file=migrations/0002_earnings.sql
 ```
+
+Online races run in Durable Objects in the same worker (`RaceRoom`, one per room code, and `Lobby`, the
+list of open rooms): `POST /v1/mp/quick`, `POST /v1/mp/create`, `GET /v1/mp/rooms`,
+`GET /v1/mp/room/<CODE>/info` and the room's WebSocket at `/v1/mp/room/<CODE>`. To try them locally,
+`npx wrangler dev --config worker/wrangler.toml` and open the game with `?mpapi=http://127.0.0.1:8787`
+(development builds only); `node tools/race/netbot.mjs quick` adds a scripted racer.
 
 Endpoints: `POST /v1/submit`, `GET /v1/top?by=rating|rep|earned|dist`, `GET /v1/laps?track=<track:class>`,
 `GET /v1/tracks`, `GET /v1/health`. Only the SHA-256 of each career's secret is stored; submits are

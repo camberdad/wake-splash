@@ -13,3 +13,16 @@ database_id = "50313f36-c91d-4373-ae76-f765e91f0bf2"
 
 [observability]
 enabled = true
+
+# online racing: a Durable Object per race room, and one lobby listing the open rooms (src/room.js)
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RaceRoom"
+
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "Lobby"
+
+[[migrations]]
+tag = "v1-rooms"
+new_sqlite_classes = [ "RaceRoom", "Lobby" ]

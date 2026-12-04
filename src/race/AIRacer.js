@@ -51,6 +51,10 @@ export class AIRacer {
 
 		const def = this.def = VEHICLES[ id ];
 		this.id = id;
+		this.remote = false; // (an online player's craft: netReset after this)
+		this.snaps = null;
+		this.netId = null;
+		this.gone = false;
 		this.name = name;
 		this.number = number;
 		this.skill = skill;
@@ -454,6 +458,78 @@ export class AIRacer {
 		this.quaternion.copy( _q );
 		this.prop = ( ( this.prop || 0 ) + this.rpm * 40 * dt ) % ( Math.PI * 2 );
 		this.visual.update( this.steer, this.lean, Math.min( 1, this.u / 25 ), this.prop );
+
+	}
+
+	// ---- an online racer: another player's craft, placed where their game says it is (Net.js), a little
+	// in the past so there's always a pair of reports to blend between; beyond the last, carried on along its
+	// heading for a moment. The water still sets its heave, pitch and roll (pose).
+	netReset() {
+
+		this.snaps = [];
+		this.remote = true;
+		this.gone = false;
+
+	}
+
+	netPush( s ) {
+
+		const S = this.snaps || ( this.snaps = [] );
+		if ( S.length && s.rt <= S[ S.length - 1 ].rt ) return;
+		S.push( s );
+		if ( S.length > 40 ) S.shift();
+
+	}
+
+	netStep( dt, t ) {
+
+		const S = this.snaps;
+		if ( S && S.length ) {
+
+			let i = S.length - 1;
+			while ( i > 0 && S[ i ].rt > t ) i --;
+			const a = S[ i ], b = S[ i + 1 ];
+			let x, z, yaw, u;
+			if ( b && t >= a.rt ) {
+
+				const k = Math.min( 1, ( t - a.rt ) / Math.max( 1e-3, b.rt - a.rt ) );
+				x = a.x + ( b.x - a.x ) * k;
+				z = a.z + ( b.z - a.z ) * k;
+				yaw = a.yaw + wrap( b.yaw - a.yaw ) * k;
+				u = a.u + ( b.u - a.u ) * k;
+
+			} else {
+
+				// past the last report (or before the first): carried on along its heading, for 0.5 s at most
+				const L = t < a.rt ? a : S[ S.length - 1 ];
+				const ahead = Math.max( 0, Math.min( 0.5, t - L.rt ) );
+				x = L.x + Math.sin( L.yaw ) * L.u * ahead;
+				z = L.z + Math.cos( L.yaw ) * L.u * ahead;
+				yaw = L.yaw;
+				u = L.u;
+
+			}
+
+			const L = S[ S.length - 1 ];
+			// a jump (a reset back onto the course): go straight there
+			const far = Math.hypot( x - this.pos.x, z - this.pos.z ) > 40;
+			const prevYaw = this.yaw ?? yaw;
+			this.pos.x = far ? x : this.pos.x + ( x - this.pos.x ) * Math.min( 1, dt * 12 );
+			this.pos.z = far ? z : this.pos.z + ( z - this.pos.z ) * Math.min( 1, dt * 12 );
+			this.yaw = far ? yaw : wrap( prevYaw + wrap( yaw - prevYaw ) * Math.min( 1, dt * 12 ) );
+			this.yawRate = dt > 0 ? wrap( this.yaw - prevYaw ) / dt : 0;
+			this.u = Math.max( 0, u );
+			this.throttle = L.thr ?? 0;
+			this.steer = L.str ?? 0;
+			this.rpm += ( ( L.rpm ?? 0.12 ) - this.rpm ) * Math.min( 1, dt * 8 );
+			this.boostT = L.boost ? 0.2 : 0;
+			this.s = this.progress = L.prog ?? this.progress;
+			this.lap = L.lap ?? this.lap;
+			this.vel.set( Math.sin( this.yaw ) * this.u, this.vy || 0, Math.cos( this.yaw ) * this.u );
+
+		}
+
+		this.pose( dt );
 
 	}
 

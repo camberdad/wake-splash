@@ -4,3 +4,6 @@ dist
 *.log
 dist-tracks.png
 .claude/
+
+# wrangler dev state (the local worker)
+.wrangler/
