@@ -118,7 +118,7 @@ for ( const d of DOCKS ) {
 }
 
 ok( VEHICLE_ORDER.every( ( id ) => VEHICLES[ id ].cargo >= 1 && VEHICLES[ id ].tough > 0 ), 'every craft has cargo slots and a toughness' );
-ok( VEHICLE_ORDER.length === 20 && VEHICLE_ORDER.every( ( v ) => VEHICLES[ v ] ) && Object.values( CLASS_FIELD ).flat().every( ( v ) => VEHICLES[ v ] ), '20 craft; every AI field craft exists' );
+ok( VEHICLE_ORDER.length === 23 && VEHICLE_ORDER.every( ( v ) => VEHICLES[ v ] ) && Object.values( CLASS_FIELD ).flat().every( ( v ) => VEHICLES[ v ] ), '23 craft; every AI field craft exists' );
 
 // sponsor zones: mostly water, round their region
 for ( const sp of SPONSORS ) {

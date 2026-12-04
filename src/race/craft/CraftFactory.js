@@ -5,6 +5,7 @@ import { buildPWC } from './PWC.js';
 import { buildBoat } from './RaceBoats.js';
 import { buildMoreBoat, MORE_BUILDS } from './MoreBoats.js';
 import { SUPER_BUILDS } from './SuperBoats.js';
+import { HYPER_BUILDS } from './HyperBoats.js';
 import { buildRider } from './Rider.js';
 import { loadBoatGeometry, hullVolumeFor } from '../../game/Boats.js';
 import { BoatModel } from '../../world/BoatModel.js';
@@ -37,11 +38,14 @@ export async function buildCraftAsset( id ) {
 		if ( def.build === 'pwc' || def.build === 'standup' ) asset = buildPWC( def, lines );
 		else if ( MORE_BUILDS[ def.build ] ) asset = buildMoreBoat( def, lines );
 		else if ( SUPER_BUILDS[ def.build ] ) asset = SUPER_BUILDS[ def.build ]( def, lines );
+		else if ( HYPER_BUILDS[ def.build ] ) asset = HYPER_BUILDS[ def.build ]( def, lines );
 		else if ( def.build ) asset = buildBoat( def, lines );
 		else asset = await modelAsset( id, def, lines );
 		asset.id = id;
 		asset.def = def;
 		asset.lines = lines;
+		// the HD detail layer's settings ride with the livery dims (applyLivery sets them; null = off)
+		if ( asset.livery ) asset.livery.hd = def.hd || null;
 		// riders / drivers
 		asset.riders = [];
 		if ( asset.rider ) asset.riders.push( buildRider( asset.rider, asset ) );

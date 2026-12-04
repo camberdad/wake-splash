@@ -178,6 +178,71 @@ const LIVERY_WGSL = /* wgsl */`
 	}
 `;
 
+// The HD detail layer (the end-game boats: def.hd, see HD_DEFAULTS), on the painted shell:
+//   seams      engraved panel lines across the boat every `panel` m (and along the deck / cowls)
+//   fasteners  flush screw heads beside the cross seams (hydroplane sponsons and cowls)
+//   wear       paint worn through on the sharp edges (from the surface's curvature), in chips
+//   grime      dirty streaks along the waterline, heavier aft; dried spray spots up the topsides
+//   pearl      a pearl / candy shift toward the accent colour at grazing angles, metallic highlights
+//   shading    the topsides darken toward the chine and the bottom toward the keel (contact shading)
+const HD_WGSL = /* wgsl */`
+		let hdS = mat.hd.x; let hdW = mat.hd.y; let hdG = mat.hd.z; let hdP = mat.hd.w;
+		let hdAO = mat.hdB.x; let hdR = mat.hdB.y; let pan = max( mat.hdB.z, 0.2 );
+		let isSide = pat < 20.5;
+		let isBottom = pat > 21.5 && pat < 22.5;
+		let hu = clamp( lp.z / mat.dims.x + 0.5, 0.0, 1.0 );
+		let hh2 = clamp( ( lp.y - mat.dims.y ) / max( mat.dims.z - mat.dims.y, 0.01 ), -0.5, 1.5 );
+		// fade the fine detail out where a pixel spans more than ~2 cm (no shimmer far off)
+		let pxw = length( fwidth( lp ) );
+		let near = 1.0 - smoothstep( 0.006, 0.025, pxw );
+		// panel seams: across the boat, and (deck / cowls) along it
+		let sz = abs( fract( lp.z / pan + 0.5 ) - 0.5 ) * pan;
+		let lw = pan * 0.55;
+		let sxl = abs( fract( abs( lp.x ) / lw + 0.5 ) - 0.5 ) * lw;
+		var sd = sz;
+		if ( ! isSide && ! isBottom ) { sd = min( sz, sxl + select( 0.0, 1.0, abs( lp.x ) < lw * 0.5 ) ); }
+		let aw = fwidth( sd ) + 1e-5;
+		let seam = ( 1.0 - smoothstep( 0.0022 - aw, 0.0022 + aw, sd ) ) * near * select( 1.0, 0.0, isBottom );
+		col = col * ( 1.0 - seam * 0.6 * hdS );
+		h = h - seam * 0.0012 * hdS;
+		// fasteners: a row each side of the cross seams
+		let along = select( abs( lp.x ), lp.y, isSide );
+		let fq = vec2f( abs( sz ) - 0.018, ( fract( along / 0.1 ) - 0.5 ) * 0.1 );
+		let fd = length( fq ) - 0.0048;
+		let fast = crFill( fd ) * near * hdR * select( 1.0, 0.0, isBottom );
+		col = mix( col, vec3f( 0.5, 0.51, 0.53 ), fast );
+		metal = mix( metal, 1.0, fast );
+		rough = mix( rough, 0.3, fast );
+		h = h + fast * 0.0003 - crFill( fd + 0.0012 ) * near * hdR * 0.0002;
+		// edge wear: where the surface curves hard (rounded edges, rims, lips), in chips
+		let curv = length( fwidth( in.N ) ) / max( length( fwidth( P ) ), 1e-5 );
+		let chips = smoothstep( 0.42, 0.62, crFbm( lp * 22.0 ) );
+		let worn = smoothstep( 8.0, 32.0, curv ) * chips * hdW;
+		let primer = vec3f( dot( col, vec3f( 0.3333 ) ) ) * 1.15 + vec3f( 0.05 );
+		col = mix( col, primer, worn * 0.75 );
+		rough = mix( rough, 0.6, worn );
+		cc = cc * ( 1.0 - worn * 0.7 );
+		// grime: streaks along the waterline, heavier aft; the bottom all over; dried spray spots higher up
+		let low = select( select( 0.25, 1.0, isBottom ), 1.0 - smoothstep( 0.0, 0.45, hh2 ), isSide );
+		let streak = crNoise( vec3f( lp.z * 1.3, lp.y * 48.0, lp.x * 1.7 ) ) * 0.6 + crFbm( lp * 2.6 ) * 0.5;
+		let gm = low * mix( 1.0, 0.45, hu ) * smoothstep( 0.42, 0.85, streak ) * hdG;
+		col = mix( col, col * vec3f( 0.6, 0.58, 0.52 ) + vec3f( 0.025, 0.022, 0.016 ), gm );
+		rough = mix( rough, 0.62, gm * 0.6 );
+		let spots = pow( crNoise( lp * 130.0 ), 9.0 ) * near * hdG * select( 0.3, 1.0, isSide ) * smoothstep( 0.1, 0.5, hh2 );
+		col = col + vec3f( spots * 0.18 );
+		// pearl / candy shift toward the accent at grazing angles; metallic highlights
+		let fres = pow( 1.0 - clamp( dot( in.N, in.V ), 0.0, 1.0 ), 3.0 );
+		col = mix( col, col * 0.55 + mat.colC * 0.45, fres * hdP * 0.6 );
+		metal = mix( metal, 0.35, hdP * 0.5 * ( 1.0 - worn ) );
+		rough = mix( rough, rough * 0.7, hdP * 0.5 );
+		// contact shading: darker toward the chine (topsides) and the keel (bottom)
+		let shadeT = select( select( 1.0, smoothstep( -0.3, 0.2, lp.y ), isBottom ), smoothstep( 0.0, 0.6, hh2 ), isSide );
+		col = col * mix( 1.0 - 0.3 * hdAO, 1.0, shadeT );
+`;
+
+// the HD layer's settings when a craft has def.hd (any of them can be overridden per craft)
+export const HD_DEFAULTS = { seams: 1, wear: 0.45, grime: 0.5, pearl: 0.5, shading: 0.6, fasteners: 0.8, panel: 1.2 };
+
 export function createCraftMaterial( name = 'craft' ) {
 
 	const m = standard( {
@@ -199,6 +264,10 @@ export function createCraftMaterial( name = 'craft' ) {
 			num: [ 'vec3f', new Vector3( 0.18, 0.9, 0.2 ) ],
 			// the sponsor's decal: rgb, w on (0 / 1)
 			spon: [ 'vec4f', new Vector4( 0, 0, 0, 0 ) ],
+			// the HD detail layer (HD_DEFAULTS, def.hd; all 0 = off): x panel seams, y edge wear, z grime,
+			// w pearl; hdB: x shading (contact darkening), y fasteners along the seams, z panel size (m)
+			hd: [ 'vec4f', new Vector4( 0, 0, 0, 0 ) ],
+			hdB: [ 'vec4f', new Vector4( 0, 0, 1.2, 0 ) ],
 		},
 		vertex: /* wgsl */`
 	o.vAux = v.aux;
@@ -375,6 +444,10 @@ export function createCraftMaterial( name = 'craft' ) {
 		h = groove * aa * 0.0003 - seam * 0.0015;
 		rough = 0.88;
 	}
+	// the HD detail layer on the painted shell (topsides, deck, bottom, cowls)
+	if ( dot( mat.hd, vec4f( 1.0 ) ) + mat.hdB.x > 0.001 && ( ( pat > 19.5 && pat < 22.5 ) || ( pat > 31.5 && pat < 32.5 ) ) ) {
+		${ HD_WGSL }
+	}
 	// metal flake on the painted parts
 	if ( mat.style.y > 0.01 && ( ( pat > 19.5 && pat < 22.5 ) || pat > 31.5 ) ) {
 		let fk = crNoise( lp * 520.0 );
@@ -457,8 +530,26 @@ export function applyLivery( material, lv, dims ) {
 
 		material.uniforms.dims.value.set( dims.length, dims.chineY, dims.sheerY );
 		material.uniforms.num.value.set( dims.numH, dims.numZ, dims.numY );
+		applyHD( material, dims.hd );
 
 	}
+
+}
+
+// the HD detail layer: { seams, wear, grime, pearl, shading, fasteners, panel } (null = off)
+export function applyHD( material, hd ) {
+
+	if ( ! hd ) {
+
+		material.uniforms.hd.value.set( 0, 0, 0, 0 );
+		material.uniforms.hdB.value.set( 0, 0, 1.2, 0 );
+		return;
+
+	}
+
+	const o = { ...HD_DEFAULTS, ...hd };
+	material.uniforms.hd.value.set( o.seams, o.wear, o.grime, o.pearl );
+	material.uniforms.hdB.value.set( o.shading, o.fasteners, o.panel, 0 );
 
 }
 

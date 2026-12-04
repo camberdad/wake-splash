@@ -722,3 +722,6 @@ function buildSprint( def, lines ) {
 }
 
 export const SUPER_BUILDS = { sixpack: buildSixpack, supercat: buildSupercat, hardtop: buildConsoleXL, dayboat: buildConsoleXL, flatty: buildFlatty, sprint: buildSprint };
+
+// shared with HyperBoats.js
+export { v8, zoomies, bucketSeat, dash, CHROME, ALU, CARBON, DECK, BOTTOM, VINYL };

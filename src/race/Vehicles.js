@@ -12,8 +12,12 @@
 // dragTrim: scales the calibrated drag for a hull that runs faster / slower than the calibration predicts.
 //
 // Visuals: build = the procedural builder (pwc, standup, bass, offshore, cat, hydro; MoreBoats.js: rib,
-// console, tunnel, runabout; SuperBoats.js: sixpack, supercat, hardtop, dayboat, flatty, sprint) or model = one of
+// console, tunnel, runabout; SuperBoats.js: sixpack, supercat, hardtop, dayboat, flatty, sprint;
+// HyperBoats.js: turbine, fuelhydro, megacat) or model = one of
 // Water Wars' boats (public/models/boats, fitted as in its BoatCatalog); hull = CraftLines parameters.
+//
+// hd: the HD detail layer on the paint (CraftMaterial HD_DEFAULTS: seams, fasteners, panel size, wear,
+// grime, pearl, shading; the end-game boats), look: overrides of the builder's shape settings (HyperBoats LOOK).
 //
 // cargo: how many parcel slots the craft has for the delivery side jobs (Deliveries.js: bigger loads pay
 // more); tough: how well it shrugs off knocks (fragile cargo takes hard landings / 1 / tough).
@@ -25,7 +29,7 @@ export const CLASSES = {
 	'pwc-pro': { name: 'Pro Ski', short: 'PRO', color: '#ff7a3d', blurb: 'Supercharged performance skis and stand-ups.' },
 	sport: { name: 'Sport Boat', short: 'SPORT', color: '#9cff6b', blurb: 'Bass boats and bowriders with big outboards.' },
 	offshore: { name: 'Offshore', short: 'OFFSHORE', color: '#ffd23f', blurb: 'Offshore V-bottoms, cats, flatties and jet sprinters: around 100 mph.' },
-	unlimited: { name: 'Unlimited', short: 'UNLTD', color: '#ff3df0', blurb: 'Six-engine V-bottoms and super cats. Nothing on water is faster.' },
+	unlimited: { name: 'Unlimited', short: 'UNLTD', color: '#ff3df0', blurb: 'Six-engine V-bottoms, super cats and, at the very top, turbine hydroplanes and fuel hydros. Nothing on water is faster.' },
 	classic: { name: 'Classic', short: 'CLASSIC', color: '#d8c7a0', blurb: 'Work boats and cruisers: the old harbour derby.' },
 };
 
@@ -119,6 +123,35 @@ export const VEHICLES = {
 		sound: { kind: 'v8', pitch: 0.7, cyl: 8 }, cargo: 2, tough: 1.15, crew: 2, rooster: 'big',
 	},
 
+	// ---------------------------------------------------------------- v1.9: the end-game boats (HyperBoats.js), HD paint
+	megacat: {
+		name: 'Stiletto 60 Hyper Cat', maker: 'Marauder', class: 'unlimited', type: 'boat', build: 'megacat', price: 3900000,
+		blurb: 'A 60 ft offshore hyper cat: twin 2,300 hp blown engines on show under glass bubble hatches, six seats under a wrap-round canopy, and 190 mph.',
+		mass: 12600, hp: 4600, topSpeed: 190, launch: 0.52, propulsion: 'surface', steer: 0.26, grip: 0.86, lean: 5, stability: 1.55, turn: { g: 1.8, r: 0.58 },
+		hull: { L: 18.2, B: 4.1, tMax: 0.45, transomFrac: 0.97, bowPow: 1.5, bowRound: 1.1, sheerY0: 0.95, sheerYm: 1.0, sheerY1: 1.15, keelY: - 0.58, rocker0: 0.5, stemY: 0.8, deadrise0: 16, deadrise1: 30, chineFrac0: 0.95, chineFrac1: 0.7, tunnel: 0.88, flare: 1.12, strakes: 1 },
+		livery: { a: 0x0b1a33, b: 0x14a3e0, c: 0x9fdcff, d: 0x0a0b0d, style: 7, flake: 0.3, gloss: 1 },
+		hd: { seams: 0.7, fasteners: 0, panel: 1.8, wear: 0.25, grime: 0.4, pearl: 0.85, shading: 0.6 },
+		sound: { kind: 'v8', pitch: 0.66, cyl: 8 }, cargo: 3, tough: 1.2, crew: 2, rooster: 'big',
+	},
+	fuelhydro: {
+		name: 'Inferno TF Fuel Hydro', maker: 'Hot Rod Marine', class: 'unlimited', type: 'boat', build: 'fuelhydro', price: 4200000,
+		blurb: 'A top-fuel drag hydro: a blown nitro hemi out in the open, a capsule cockpit, a wing on stilts and 7,000 hp. Murder in a straight line, a handful in the turns.',
+		mass: 2250, hp: 7000, topSpeed: 212, launch: 1.1, propulsion: 'surface', steer: 0.2, grip: 0.7, lean: 3, stability: 1.5, turn: { g: 1.5, r: 0.55 },
+		hull: { L: 7.8, B: 2.7, tMax: 0.6, transomFrac: 0.6, bowPow: 1.4, bowRound: 1.05, sheerY0: 0.5, sheerYm: 0.54, sheerY1: 0.66, keelY: - 0.16, rocker0: 0.3, stemY: 0.4, deadrise0: 4, deadrise1: 12, chineFrac0: 0.95, chineFrac1: 0.9, tunnel: 0.8, flare: 1.0, strakes: 0 },
+		livery: { a: 0x0d0e10, b: 0x2b2e33, c: 0xff3db4, d: 0x0a0a0b, style: 2, flake: 0.15, gloss: 1 },
+		hd: { seams: 0.8, fasteners: 0.6, panel: 1.0, wear: 0.5, grime: 0.55, pearl: 0.6, shading: 0.6 },
+		sound: { kind: 'v8', pitch: 0.92, cyl: 8 }, cargo: 1, tough: 0.6, crew: 1, rooster: 'big',
+	},
+	turbine: {
+		name: 'Sabre U-1 Turbine', maker: 'Hydrodyne', class: 'unlimited', type: 'boat', build: 'turbine', price: 4800000,
+		blurb: 'The crown of the sport: an unlimited hydroplane on a 3,400 hp helicopter turbine, a horse-collar intake behind the canopy and a wing on twin fins. Three points on the water at 200 mph.',
+		mass: 3150, hp: 3400, topSpeed: 198, launch: 0.62, propulsion: 'surface', steer: 0.22, grip: 0.82, lean: 4, stability: 1.6, turn: { g: 2.3, r: 0.65 },
+		hull: { L: 9.6, B: 4.4, tMax: 0.62, transomFrac: 0.62, bowPow: 1.3, bowRound: 1.05, sheerY0: 0.55, sheerYm: 0.6, sheerY1: 0.75, keelY: - 0.2, rocker0: 0.3, stemY: 0.45, deadrise0: 4, deadrise1: 12, chineFrac0: 0.95, chineFrac1: 0.9, tunnel: 1.5, flare: 1.0, strakes: 0 },
+		livery: { a: 0xffd400, b: 0x0050d0, c: 0x16181b, d: 0x16181b, style: 6, gloss: 1 },
+		hd: { seams: 1, fasteners: 1, panel: 0.9, wear: 0.35, grime: 0.45, pearl: 0.35, shading: 0.6 },
+		sound: { kind: 'turbine', pitch: 1.0 }, cargo: 1, tough: 0.7, crew: 1, rooster: 'big',
+	},
+
 	// ---------------------------------------------------------------- v1.8: more offshore and sport boats
 	hardtop: {
 		name: 'Bluewater 46 HT', maker: 'Bluefin Yachts', class: 'offshore', type: 'boat', build: 'hardtop', price: 720000,
@@ -204,7 +237,7 @@ export const VEHICLES = {
 	},
 };
 
-export const VEHICLE_ORDER = [ 'sprite', 'fury', 'riptide', 'hydra', 'bass', 'interceptor', 'bluefin', 'wavecutter', 'dayboat', 'apex', 'flatty', 'sprint', 'blade', 'hardtop', 'fang', 'sixpack', 'supercat', 'lobster', 'sportfisher', 'aurelia' ];
+export const VEHICLE_ORDER = [ 'sprite', 'fury', 'riptide', 'hydra', 'bass', 'interceptor', 'bluefin', 'wavecutter', 'dayboat', 'apex', 'flatty', 'sprint', 'blade', 'hardtop', 'fang', 'sixpack', 'supercat', 'megacat', 'fuelhydro', 'turbine', 'lobster', 'sportfisher', 'aurelia' ];
 
 export const MPH = 0.44704; // m/s per mph
 export const KNOT = 0.514444;

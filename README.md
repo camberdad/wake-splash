@@ -122,6 +122,9 @@ pushing water: stay on the throttle through a turn.
 | Marauder Twin Fang 42 Cat | Offshore | 2 x 1,350 hp surface drives | 138 mph | V8s |
 | Tempesta Vortex 40 Six | Unlimited | 6 x 400 hp outboards | 136 mph | outboards |
 | Marauder Stiletto 52 Super Cat | Unlimited | 2 x 1,700 hp surface drives | 176 mph | V8s |
+| Marauder Stiletto 60 Hyper Cat | Unlimited | 2 x 2,300 hp blown engines, surface drives | 190 mph | V8s |
+| Hot Rod Marine Inferno TF Fuel Hydro | Unlimited | 7,000 hp blown nitro hemi, surface prop | 212 mph | V8 |
+| Hydrodyne Sabre U-1 Turbine | Unlimited | 3,400 hp gas turbine, surface prop | 198 mph | turbine |
 | Old Faithful (Water Wars' lobster boat) | Classic | 480 hp diesel | 34 mph | diesel |
 | Sportfisher 44 (from Water Wars) | Classic | 1,800 hp diesels | 46 mph | diesels |
 | Lombardi Aurelia 28 Runabout | Classic | 860 hp twin V8 inboards | 52 mph | V8s |
@@ -138,6 +141,13 @@ cat, paint and parts kept): a six-outboard stepped V-bottom with a wrap-round sc
 cockpit sunk into the deck, a five-outboard hardtop centre console with foam deck pads and underwater lights, a
 T-top dayboat in matt olive, a blown flat-bottom drag boat with chrome zoomies, and a jet sprint boat in a gold
 roll cage.
+The v1.9 end-game boats (`HyperBoats.js`, drawn from race photographs) are the most expensive in the game: an
+unlimited turbine hydroplane (sponsons and wing deck, a capsule under a glass canopy, the horse-collar intake, a
+high wing on twin fins), a top-fuel drag hydro (capsule cockpit, the blown motor in the open with sixteen
+zoomies, a wing on struts) and a 60 ft hyper cat with its blown engines on show under glass bubble hatches.
+They wear the HD paint layer (`CraftMaterial.js`, tuned per craft by `hd` in `Vehicles.js`): engraved panel
+seams and fasteners, paint worn through on sharp edges, grime streaks along the waterline, a pearl shift and
+contact shading. Their shapes are tunable through `LOOK` in `HyperBoats.js` (or `look` on a vehicle).
 
 ## How it works
 
